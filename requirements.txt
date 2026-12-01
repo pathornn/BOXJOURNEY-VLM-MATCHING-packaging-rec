@@ -1,0 +1,27 @@
+# Deep Learning & Vision-Language Models
+torch
+torchvision
+transformers
+accelerate
+open_clip_torch
+ultralytics
+
+# API & Local VLM Client (สำหรับ src/vlm_client.py)
+openai
+google-genai
+requests
+
+# Data Processing & Scientific Computing
+pandas
+numpy
+scikit-learn
+scipy
+
+# Image & Visualization
+pillow
+matplotlib
+
+# Config, Environment & Testing
+pyyaml
+python-dotenv
+pytest
