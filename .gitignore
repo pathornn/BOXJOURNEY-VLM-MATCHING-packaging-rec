@@ -1,7 +1,46 @@
+Environment & Secrets
+
 .env
-data/raw/
-data/processed/*.npy
+.env.*
+!.env.example
+
+Symlinks & Data Directories (เก็บข้อมูลจริงบน Google Drive ห้าม commit)
+
+data
+data/
+runs
 runs/
+results
+results/
+figures
+figures/
+weights
+weights/
+
+Model Weights & Checkpoints
+
 *.pt
+*.pth
 *.keras
+*.h5
 *.safetensors
+*.onnx
+*.bin
+
+Python & Virtual Environments
+
+.venv/
+venv/
+env/
+pycache/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ipynb_checkpoints/
+
+IDE & OS
+
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

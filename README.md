@@ -3,6 +3,8 @@
 แนะนำกล่องบรรจุภัณฑ์จากภาพขนมด้วย Vision-Language Model (VLM) แบบ zero-shot และ few-shot
 เทียบกับ baseline ที่ไม่ใช้ VLM บนชุดทดสอบเดียวกัน โดยใช้ข้อมูลดิบของ BoxJourney
 
+**งานนี้รันบน Google Colab เป็นหลัก** โค้ดอยู่ใน GitHub ส่วนข้อมูล, log และผลลัพธ์เก็บใน Google Drive
+
 > แผนงานฉบับเต็มอยู่ในเอกสาร **"การจับคู่บรรจุภัณฑ์กับภาพขนมด้วย Vision-Language Model (VLM)"**
 > และรายการงานรายเฟสอยู่ใน **"To-do list การทดลอง VLM Matching"**
 
@@ -11,6 +13,7 @@
 ## สารบัญ
 
 - [ภาพรวมไปป์ไลน์](#ภาพรวมไปป์ไลน์)
+- [วิธีทำงานบน Colab](#วิธีทำงานบน-colab)
 - [โครงสร้างโฟลเดอร์](#โครงสร้างโฟลเดอร์)
 - [การติดตั้ง (เฟส 0)](#การติดตั้ง-เฟส-0)
 - [config.yaml](#configyaml)
@@ -40,7 +43,46 @@
 
 ---
 
+## วิธีทำงานบน Colab
+
+### ของอยู่ที่ไหน
+
+| อะไร | เก็บที่ | เหตุผล |
+|---|---|---|
+| โค้ด, prompt, config | GitHub → clone ไปที่ `/content/boxjourney-vlm-matching` ทุก session | แก้โค้ดแล้ว push กลับ |
+| ข้อมูลดิบ (`data/raw`) | Drive โดยตรง (symlink) | ไฟล์ขนาดใหญ่ (22 GB) อ่านข้อมูลหลักครั้งเดียวตอนสร้าง catalog และสกัด embedding จึงไม่ต้องเสียเวลา zip/คัดลอกทุก session |
+| `data/processed`, `runs/`, `results/`, `figures/`, น้ำหนักโมเดลที่เทรนเอง | Drive โดยตรง (symlink) | Colab ลบทุกอย่างใน `/content` เมื่อ session หลุด |
+| API key | Colab Secrets (รูปกุญแจทางซ้าย) | ไม่ต้องมีไฟล์ `.env` และไม่หลุดขึ้น GitHub |
+
+### เลือก runtime ตามงาน
+
+ไม่จำเป็นต้องเปิด GPU ทุกครั้ง งานที่ไม่ใช้ GPU ให้รันบน CPU เพื่อประหยัด compute units
+
+| งาน | Runtime |
+|---|---|
+| เฟส 1 เตรียมข้อมูล, B0, metrics/stats, สรุปผล, ทำรูป | CPU |
+| เรียก VLM ผ่าน API อย่างเดียว | CPU |
+| B1 SigLIP (สกัด embedding) | GPU T4 พอ |
+| VLM open-weight 2B / 4B | GPU T4 (16 GB) |
+| VLM open-weight 8B | GPU L4 (24 GB) หรือ A100 (ต้องใช้ Colab Pro / compute units) หรือรุ่น quantized บน T4 |
+| เทรน YOLOv8x-seg (FoodSeg103) | GPU L4 / A100 (T4 ได้แต่ช้า) |
+
+T4 ไม่รองรับ bf16 ถ้าต้องรันบน T4 ให้ใช้ `dtype: float16` ใน config
+
+### รับมือ session หลุด
+
+Colab ตัด session เมื่อไม่มีการใช้งานนาน หรือรันนานเกินเวลาที่กำหนด งานจึงต้องรันต่อจากจุดเดิมได้เสมอ:
+
+- `runs/` และ cache ของ `vlm_client` อยู่บน Drive ทุก call ที่เสร็จแล้วจึงไม่หาย
+- `run_experiment.py --resume` ข้ามภาพที่มีผลใน `runs/` แล้ว รันเฉพาะส่วนที่ขาด
+- รันทีละ fold แทนการวนทุก fold ในเซลล์เดียว ถ้าหลุดจะเสียแค่ fold นั้น
+- เทรน YOLO ด้วย `resume=True` และเซฟ checkpoint ลง Drive
+
+---
+
 ## โครงสร้างโฟลเดอร์
+
+**GitHub (โค้ด)**
 
 ```
 boxjourney-vlm-matching/
@@ -48,10 +90,21 @@ boxjourney-vlm-matching/
 ├── configs/                 # config ของแต่ละการทดลอง (override ค่าใน config.yaml)
 │   ├── dev/                 #   ใช้ตอนออกแบบ prompt (เฟส 3)
 │   ├── E1/ E2/ E3/ E4/
-├── data/
-│   ├── raw/                 # สำเนาข้อมูลดิบ — ห้ามแก้ (ไม่ commit)
-│   └── processed/           # catalog, ground truth, splits, sizes, embeddings
+├── notebooks/               # notebook Colab หนึ่งไฟล์ต่อเฟส
+│   ├── 00_setup_test.ipynb
+│   ├── 01_data.ipynb
+│   ├── 02_baselines.ipynb
+│   ├── 03_pipeline_dev.ipynb
+│   ├── 04_E1_zeroshot.ipynb
+│   ├── 05_E2_fewshot.ipynb
+│   ├── 06_E3_segmentation.ipynb
+│   ├── 07_E4_size.ipynb
+│   ├── 08_blind_eval.ipynb
+│   └── 09_analysis.ipynb
 ├── prompts/                 # prompt ทุกเวอร์ชัน (freeze ด้วย git tag)
+├── scripts/
+│   ├── colab_setup.sh       # mount แล้ว, ทำ symlink ไป Drive
+│   └── start_vllm.sh        # เปิด vLLM server เบื้องหลังใน Colab
 ├── src/
 │   ├── vlm_client.py        # ask(model, images, prompt, schema) + log + cache
 │   ├── data/                # สคริปต์เฟส 1
@@ -64,91 +117,170 @@ boxjourney-vlm-matching/
 │   ├── metrics.py
 │   ├── stats.py
 │   ├── summarize.py
-│   └── blind/               # ฟอร์มประเมิน blind (เฟส 8)
-├── tests/                   # unit test ของ metrics และ stats
-├── runs/                    # log ดิบของทุก call (JSONL) — ไม่ commit, สำรองไป Drive
-├── results/                 # ตาราง CSV / markdown ที่สรุปจาก runs/
-├── figures/
+│   └── blind/
+├── tests/
 ├── run_experiment.py
 ├── make_figures.py
 ├── requirements.txt
-├── .env.example
 └── .gitignore
 ```
 
-`.gitignore` ต้องมีอย่างน้อย: `.env`, `data/raw/`, `data/processed/*.npy`, `runs/`, `*.pt`, `*.keras`, `*.safetensors`
-(GitHub ไม่รับไฟล์ใหญ่เกิน 100 MB และ API key ห้ามขึ้น repo)
+**Google Drive (ข้อมูลและผล)** — โฟลเดอร์ของกลุ่ม เช่น `MyDrive/2026/PROJECTS/UNIVERSITY/YEAR 3 Term 2/vlm_matching/`
+
+```
+vlm_matching/
+├── data/
+│   ├── raw/                 # สำเนาข้อมูลดิบ — ห้ามแก้ (symlink ไปใช้ใน Colab โดยตรง ไม่ต้อง zip)
+│   └── processed/           # catalog, ground truth, splits, sizes, embeddings
+├── runs/                    # log ดิบของทุก call (JSONL) + cache
+├── results/
+├── figures/
+├── weights/                 # yolov8x-seg-foodseg103 ที่เทรนเอง, checkpoint
+└── hf_cache/                # (ทางเลือก) เก็บน้ำหนัก VLM ที่ดาวน์โหลด ไม่ต้องโหลดใหม่ทุก session
+```
+
+`.gitignore` ต้องมีอย่างน้อย: `data/`, `runs/`, `results/`, `figures/`, `weights/`, `*.pt`, `*.keras`, `*.safetensors`, `.env`
+(ฝั่ง repo เป็นแค่ symlink ไป Drive ห้าม commit ข้อมูล)
 
 ---
 
 ## การติดตั้ง (เฟส 0)
 
-### 1. สิ่งที่ต้องมี
+### 1. เตรียม Drive ครั้งแรก (ทำครั้งเดียว)
 
-- Python 3.10 ขึ้นไป
-- NVIDIA GPU + CUDA (ในแล็บใช้ RTX 4070 Ti 12 GB)
-- API key ของผู้ให้บริการ VLM ที่เลือก
+1. สร้างโฟลเดอร์ `vlm_matching/` ใน Drive ของกลุ่ม ตามโครงสร้างข้างบน
+2. คัดลอกเฉพาะข้อมูลดิบจาก `BoxJourney_2026-08-30/multi_label_training/` (`data/`, `package_structure.json`, `product_features.json`) ลง `vlm_matching/data/raw/` (ทำในเฟส 1.1 โดยไม่ต้องทำไฟล์ `.zip`)
+3. ใส่ API key ใน **Colab Secrets** ชื่อ `VLM_API_KEY` และเปิด "Notebook access"
 
-### 2. Clone และสร้าง environment
+### 2. เซลล์เริ่มต้น (วางไว้บนสุดของทุก notebook)
 
-```bash
-git clone <repo-url> boxjourney-vlm-matching
-cd boxjourney-vlm-matching
+```python
+# ===== ตั้งค่า =====
+DRIVE_ROOT = "/content/drive/MyDrive/2026/PROJECTS/UNIVERSITY/YEAR 3 Term 2/vlm_matching"  # แก้ให้ตรงกับ Drive ของคุณ
+REPO_URL   = "https://github.com/<user>/boxjourney-vlm-matching.git"
+BRANCH     = "main"
 
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+# ===== mount Drive + clone repo =====
+from google.colab import drive, userdata
+drive.mount("/content/drive")
 
-pip install -r requirements.txt
+import os, subprocess
+REPO = "/content/boxjourney-vlm-matching"
+if not os.path.exists(REPO):
+    subprocess.run(["git", "clone", "-b", BRANCH, REPO_URL, REPO], check=True)
+else:
+    subprocess.run(["git", "-C", REPO, "pull"], check=True)
+os.chdir(REPO)
+
+# ===== ติดตั้งไลบรารี, symlink ไป Drive =====
+os.environ["DRIVE_ROOT"] = DRIVE_ROOT
+!pip install -q -r requirements.txt
+!bash scripts/colab_setup.sh
+
+# ===== API key จาก Colab Secrets =====
+try:
+    os.environ["VLM_API_KEY"] = userdata.get("VLM_API_KEY")
+except Exception:
+    print("ไม่พบ VLM_API_KEY ใน Secrets (ไม่จำเป็นถ้าไม่ใช้ API)")
 ```
 
-ไลบรารีหลักใน `requirements.txt`: `torch`, `transformers`, `open_clip_torch`, `ultralytics`, `pandas`,
-`scikit-learn`, `scipy`, `matplotlib`, `pillow`, `pyyaml`, `python-dotenv`, `pytest`
-(ตรึงเวอร์ชันทุกตัวด้วย `pip freeze > requirements.txt` หลังติดตั้งเสร็จ)
+ถ้า repo เป็น private ให้เก็บ GitHub token ใน Secrets ชื่อ `GH_TOKEN` แล้วใช้
+`https://<token>@github.com/<user>/boxjourney-vlm-matching.git` เป็น `REPO_URL`
 
-### 3. ตรวจ GPU
+### 3. `scripts/colab_setup.sh`
 
 ```bash
-python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
-nvidia-smi                         # ดู VRAM ที่ว่างจริง
+#!/usr/bin/env bash
+set -e
+: "${DRIVE_ROOT:?ต้องตั้ง DRIVE_ROOT ก่อน}"
+
+# เชื่อมข้อมูลและผลลัพธ์ทั้งหมดไปที่ Drive โดยตรง (symlink)
+mkdir -p data
+for d in raw processed; do
+  mkdir -p "$DRIVE_ROOT/data/$d"
+  ln -sfn "$DRIVE_ROOT/data/$d" "data/$d"
+done
+
+for d in runs results figures weights; do
+  mkdir -p "$DRIVE_ROOT/$d"
+  ln -sfn "$DRIVE_ROOT/$d" "$d"
+done
+
+# เก็บน้ำหนักโมเดลจาก Hugging Face ไว้บน Drive ไม่ต้องดาวน์โหลดใหม่ทุก session
+mkdir -p "$DRIVE_ROOT/hf_cache"
+echo "export HF_HOME=\"$DRIVE_ROOT/hf_cache\"" >> ~/.bashrc
+
+echo "พร้อมใช้งาน: $(pwd)"
+nvidia-smi --query-gpu=name,memory.total --format=csv 2>/dev/null || echo "Runtime นี้ไม่มี GPU"
 ```
 
-### 4. VLM open-weight (รันในแล็บ)
+ใน notebook ให้ตั้ง `os.environ["HF_HOME"] = f"{DRIVE_ROOT}/hf_cache"` ด้วย เพราะ `~/.bashrc` ไม่มีผลกับ Python kernel
 
-```bash
-pip install vllm                   # หรือใช้ transformers ตรงๆ ถ้า vLLM ติดตั้งไม่ได้
+### 4. ตรวจ GPU
+
+```python
+import torch
+print(torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else "-")
 ```
 
-รุ่น 8B แบบ bf16 ใช้ VRAM เกิน 12 GB ให้ใช้รุ่น quantized (FP8 / AWQ 4-bit) หรือรุ่น 4B, 2B
-ตั้ง model ID ที่ใช้จริงไว้ใน `config.yaml` แล้วเปิด server:
+ไม่มี GPU → เมนู **Runtime → Change runtime type → T4 / L4 / A100 GPU**
+
+### 5. VLM open-weight บน Colab
+
+**ทางเลือก A: vLLM server เบื้องหลัง** (เร็วกว่า เหมาะกับรันเยอะ)
+
+`scripts/start_vllm.sh`:
 
 ```bash
-vllm serve <model-id-ใน-config> \
+#!/usr/bin/env bash
+# ใช้: bash scripts/start_vllm.sh <model-id> [dtype]
+MODEL_ID=$1
+DTYPE=${2:-auto}               # T4 ใช้ float16
+nohup vllm serve "$MODEL_ID" \
+  --dtype "$DTYPE" \
   --max-model-len 16384 \
   --limit-mm-per-prompt '{"image": 8}' \
-  --port 8000
+  --gpu-memory-utilization 0.90 \
+  --port 8000 > /content/vllm.log 2>&1 &
+
+# รอจน server พร้อม
+for i in $(seq 1 120); do
+  curl -s localhost:8000/health > /dev/null && echo "vLLM พร้อม" && exit 0
+  sleep 5
+done
+echo "vLLM ไม่ขึ้น ดู /content/vllm.log"; tail -n 50 /content/vllm.log; exit 1
 ```
 
-ทดสอบส่งภาพ 1 ภาพ:
+```python
+!pip install -q vllm
+!bash scripts/start_vllm.sh <model-id-ใน-config> float16    # T4
+```
 
-```bash
-python -m src.vlm_client --model qwen3vl-8b --image data/raw/bakery/bakery_1.jpg \
+**ทางเลือก B: transformers ตรงๆ** (ติดตั้งง่ายกว่า ถ้า vLLM มีปัญหาเวอร์ชันกับ Colab)
+ตั้ง `backend: hf` ใน `config.yaml` แล้ว `vlm_client` จะโหลดโมเดลใน kernel เดียวกัน
+
+ทดสอบส่งภาพ 1 ภาพ (ใช้ได้ทั้งสองทาง):
+
+```python
+!python -m src.vlm_client --model qwen3vl-4b --image data/raw/bakery/bakery_1.jpg \
   --prompt "Describe this dessert in one sentence."
 ```
 
-### 5. VLM ผ่าน API
+จับเวลาต่อ 1 call กับ grid 24 ช่องบน GPU แต่ละแบบ แล้วจดไว้เพื่อประเมินเวลาและ compute units ที่ต้องใช้
 
-```bash
-cp .env.example .env               # ใส่ API key ใน .env (ห้าม commit)
-python -m src.vlm_client --model api-main --image data/raw/bakery/bakery_1.jpg \
+### 6. VLM ผ่าน API
+
+```python
+!python -m src.vlm_client --model api-main --image data/raw/bakery/bakery_1.jpg \
   --prompt "Describe this dessert in one sentence." --json-schema prompts/schema_test.json
 ```
 
-ก่อนเริ่มทดลองจริง:
+การเรียก API ไม่ต้องใช้ GPU ให้รันบน CPU runtime ก่อนเริ่มทดลองจริง:
 - จดราคาต่อ token จากหน้า official ณ วันที่เริ่ม
 - ตั้งงบสูงสุดและ usage alert ในหน้าบัญชี
-- เช็กว่าใช้ batch API ได้ไหม (ราคาถูกกว่า)
+- เช็กว่าใช้ batch API ได้ไหม (ราคาถูกกว่า และไม่ต้องเปิด Colab ค้างไว้ระหว่างรอ)
 
-### 6. ตัวเรียก VLM กลาง (`src/vlm_client.py`)
+### 7. ตัวเรียก VLM กลาง (`src/vlm_client.py`)
 
 ทุกการเรียก VLM ต้องผ่านฟังก์ชันนี้เท่านั้น:
 
@@ -161,8 +293,9 @@ result = ask(model="qwen3vl-8b", images=[...], prompt="...", schema={...})
 - `temperature = 0` และตั้ง seed ถ้าโมเดลรองรับ
 - ตรวจ JSON ถ้าผิดรูปแบบเรียกซ้ำ 1 ครั้ง และนับจำนวนครั้งที่ผิด
 - retry เมื่อเจอ API error หรือ rate limit
-- เขียน log ทุก call ลง `runs/<run_id>.jsonl` (model ID, เวอร์ชัน prompt, รหัสภาพ, ลำดับ candidate, คำตอบดิบ, token, เวลา)
-- cache: ถ้าเคยถามคำถามเดิมกับโมเดลเดิมแล้ว ใช้คำตอบเดิม ไม่เสียเงินซ้ำ
+- เขียน log ทุก call ลง `runs/<run_id>.jsonl` บน Drive (model ID, เวอร์ชัน prompt, รหัสภาพ, ลำดับ candidate, คำตอบดิบ, token, เวลา, ชนิด GPU)
+- **flush หลังเขียนทุกบรรทัด** เพื่อไม่ให้ log หายเมื่อ session หลุด
+- cache บน Drive: ถ้าเคยถามคำถามเดิมกับโมเดลเดิมแล้ว ใช้คำตอบเดิม ไม่เสียเงินหรือเวลา GPU ซ้ำ
 
 ---
 
@@ -171,16 +304,18 @@ result = ask(model="qwen3vl-8b", images=[...], prompt="...", schema={...})
 ```yaml
 seed: 42
 
-paths:
+paths:                       # path ใน repo (data/raw, data/processed, runs, ... เป็น symlink ไป Drive)
   raw: data/raw
   processed: data/processed
   runs: runs
   results: results
+  weights: weights
 
 models:
-  qwen3vl-8b:   { backend: vllm, model_id: "<ใส่ model ID ที่ใช้จริง>", base_url: "http://localhost:8000/v1" }
-  qwen3vl-4b:   { backend: vllm, model_id: "<...>", base_url: "http://localhost:8000/v1" }
-  api-main:     { backend: api,  model_id: "<ใส่ model ID ที่มีเวอร์ชัน>" }
+  qwen3vl-2b:   { backend: vllm, model_id: "<...>", base_url: "http://localhost:8000/v1", dtype: float16 }  # T4
+  qwen3vl-4b:   { backend: vllm, model_id: "<...>", base_url: "http://localhost:8000/v1", dtype: float16 }  # T4
+  qwen3vl-8b:   { backend: vllm, model_id: "<...>", base_url: "http://localhost:8000/v1", dtype: auto }     # L4 / A100 หรือรุ่น quantized
+  api-main:     { backend: api,  model_id: "<ใส่ model ID ที่มีเวอร์ชัน>", api_key_env: VLM_API_KEY }
   siglip:       { checkpoint: "<ใส่ชื่อ checkpoint>" }
 
 pipeline:
@@ -209,33 +344,35 @@ size: none
 
 ## การรันแต่ละเฟส
 
+แต่ละเฟสมี notebook ของตัวเองใน `notebooks/` เปิดจาก GitHub ใน Colab ได้โดยตรง
+(**File → Open notebook → GitHub**) ทุก notebook เริ่มด้วย[เซลล์เริ่มต้น](#2-เซลล์เริ่มต้น-วางไว้บนสุดของทุก-notebook)
 แต่ละเฟสต้องได้ไฟล์ส่งท้ายครบก่อนเริ่มเฟสถัดไป
 
 ### เฟส 1 — เตรียมข้อมูล (สัปดาห์ 1–2)
 
+**Notebook:** `01_data.ipynb` · **Runtime:** CPU
 **ได้:** `catalog_groups.csv`, `ground_truth_L1/L2/L3.csv`, `splits.json`, `dessert_tags.csv`, `dessert_sizes.csv`
 
-```bash
-# 1.1 คัดลอกเฉพาะข้อมูลดิบจากโฟลเดอร์งานต้นแบบ แล้วทำ data_inventory.md
-python -m src.data.copy_raw --source "<path>/BoxJourney_2026-08-30" --dest data/raw
-python -m src.data.inventory                 # นับไฟล์, ตรวจภาพเสีย/ซ้ำ
+```python
+# 1.1 คัดลอกเฉพาะข้อมูลดิบจากโฟลเดอร์งานต้นแบบ (บน Drive) แล้วทำ data_inventory.md
+SRC = "/content/drive/MyDrive/2026/PROJECTS/UNIVERSITY/YEAR 3 Term 2/AUCC/BoxJourney_2026-08-30"
+!python -m src.data.copy_raw --source "{SRC}" --dest "{DRIVE_ROOT}/data/raw"
+!python -m src.data.inventory                 # นับไฟล์, ตรวจภาพเสีย/ซ้ำ
 
-# 1.2 tag ชนิดขนม (สมาชิก 2 คนกรอกแยกกัน แล้วรวม)
-python -m src.data.merge_dessert_tags \
-  --a data/processed/tags_a.csv --b data/processed/tags_b.csv   # คำนวณ Cohen's κ, ออกรายการที่ต้องให้คนที่สามตัดสิน
+# 1.2 tag ชนิดขนม (สมาชิก 2 คนกรอกใน Google Sheet แยกกัน แล้ว export เป็น CSV ลง data/processed/)
+!python -m src.data.merge_dessert_tags --a data/processed/tags_a.csv --b data/processed/tags_b.csv
 
 # 1.3 catalog กล่อง (4 ประเภท, จัดกลุ่ม ประเภท+ขนาด)
-python -m src.data.build_catalog
+!python -m src.data.build_catalog
 
 # 1.4 ground truth 3 ระดับจาก label รายคน (user_state.json)
-python -m src.data.build_ground_truth
+!python -m src.data.build_ground_truth
 
 # 1.5 แบ่ง dev 30 ภาพ + 5-fold ของ 171 ภาพ
-python -m src.data.make_splits
+!python -m src.data.make_splits
 
 # 1.6 ขนาดขนม (เฉลี่ยของ 2 คน + ชุดมี noise ±20%)
-python -m src.data.make_sizes \
-  --a data/processed/sizes_a.csv --b data/processed/sizes_b.csv
+!python -m src.data.make_sizes --a data/processed/sizes_a.csv --b data/processed/sizes_b.csv
 ```
 
 **ไม่คัดลอก** ไฟล์ที่งานต้นแบบประมวลผลแล้ว: `labeled_df_majority.csv`, `labeled_majority_aug.csv`,
@@ -243,167 +380,194 @@ python -m src.data.make_sizes \
 
 ### เฟส 2 — โค้ดประเมินผลและ baseline (สัปดาห์ 3–4)
 
+**Notebook:** `02_baselines.ipynb` · **Runtime:** CPU สำหรับ test และ B0, T4 สำหรับ B1
 **ได้:** `src/metrics.py` (ผ่าน test), `results/B0.csv`, `results/B1.csv`
 
-```bash
+```python
 # เขียน metrics และ stats ก่อนรันอะไรทั้งนั้น แล้วต้องผ่าน test
-pytest tests/ -v
+!pytest tests/ -v
 
 # B0 — กลุ่มยอดนิยม (นับจาก train fold)
-python -m src.baselines.popular --folds 0 1 2 3 4
+!python -m src.baselines.popular --folds 0 1 2 3 4
 
-# B1 — SigLIP zero-shot (สกัด embedding ครั้งเดียว เก็บเป็น .npy ใช้ต่อใน stage 2 และ few-shot)
-python -m src.baselines.siglip --extract
-python -m src.baselines.siglip --folds 0 1 2 3 4
+# B1 — SigLIP zero-shot (สกัด embedding ครั้งเดียว เก็บเป็น .npy บน Drive ใช้ต่อใน stage 2 และ few-shot)
+!python -m src.baselines.siglip --extract
+!python -m src.baselines.siglip --folds 0 1 2 3 4
 
 # ตาราง baseline + 95% CI
-python -m src.summarize results/B0.csv results/B1.csv
+!python -m src.summarize results/B0.csv results/B1.csv
 ```
 
 ### เฟส 3 — ไปป์ไลน์ VLM และ prompt (สัปดาห์ 5)
 
-**ทำบน dev set 30 ภาพเท่านั้น** **ได้:** prompt v1 (git tag), candidate recall@24
+**Notebook:** `03_pipeline_dev.ipynb` · **Runtime:** T4 (ใช้ Qwen3-VL-4B ตอนพัฒนา) หรือ L4 ถ้าใช้ 8B
+**ทำบน dev set 30 ภาพเท่านั้น** · **ได้:** prompt v1 (git tag), candidate recall@24
 
-```bash
+```python
+!bash scripts/start_vllm.sh <model-id> float16
+
 # stage 1: ลอง prompt หลายแบบ จดผลใน prompt_log.md
-python run_experiment.py --config configs/dev/stage1_v0.yaml --split dev
+!python run_experiment.py --config configs/dev/stage1_v0.yaml --split dev
 
 # stage 2: วัด candidate recall@K (ถ้า < 0.8 ลอง K = 16, 24, 32, 48)
-python -m src.stage2_candidates --split dev --K 24 --report-recall
+!python -m src.stage2_candidates --split dev --K 24 --report-recall
 
 # stage 3: ทดสอบ rerank, เทียบสลับ 3 รอบกับรอบเดียว, รันซ้ำ 3 รอบวัดความคงที่
-python run_experiment.py --config configs/dev/full_v0.yaml --split dev
+!python run_experiment.py --config configs/dev/full_v0.yaml --split dev
 
 # ดูภาพ grid ด้วยตาก่อนใช้จริง
-python -m src.stage3_rerank --preview bakery_47.jpg --out figures/grid_preview.png
+!python -m src.stage3_rerank --preview bakery_47.jpg --out figures/grid_preview.png
+from IPython.display import Image; Image("figures/grid_preview.png")
 ```
 
-**Freeze ท้ายสัปดาห์ 5:**
+ค่า τ, K และ prompt ที่ได้ ต้อง commit กลับ GitHub (ไฟล์ใน `/content` หายเมื่อ session ปิด):
 
-```bash
-git add prompts/ config.yaml
-git commit -m "Freeze prompt v1"
-git tag prompt-v1-frozen
-git push origin prompt-v1-frozen
+```python
+!git config user.email "<email>" && git config user.name "<name>"
+!git add prompts/ config.yaml configs/ prompt_log.md
+!git commit -m "Freeze prompt v1"
+!git tag prompt-v1-frozen
+!git push origin main --tags        # ต้องใช้ REPO_URL ที่มี token
 ```
 
 หลังจากนี้ห้ามแก้ prompt จนจบการทดลองหลัก ถ้าจำเป็นต้องแก้ ให้จดเหตุผลและรายงานเป็นข้อจำกัด
 
 ### เฟส 4 — E1 Zero-shot หลายโมเดล (สัปดาห์ 6)
 
+**Notebook:** `04_E1_zeroshot.ipynb`
+**Runtime:** T4 สำหรับ 2B/4B, L4/A100 สำหรับ 8B, CPU สำหรับโมเดล API
 **ได้:** ตาราง E1, โมเดลหลัก 2 ตัว (open-weight 1 + API 1)
 
-```bash
-# รันทีละ fold (แนะนำรัน fold 0 ก่อน แล้วเช็กค่าใช้จ่ายจริงเทียบกับที่ประมาณ)
-python run_experiment.py --config configs/E1/Z2_qwen3vl-8b.yaml --fold 0
+จัดลำดับให้เปิด vLLM ครั้งเดียวต่อโมเดล แล้วรันทุก config ของโมเดลนั้นให้จบก่อนเปลี่ยน:
 
-# รันครบทุก config × ทุก fold
-for cfg in configs/E1/*.yaml; do
-  for f in 0 1 2 3 4; do
-    python run_experiment.py --config "$cfg" --fold "$f"
-  done
-done
+```python
+MODEL = "qwen3vl-4b"
+!bash scripts/start_vllm.sh <model-id-ของ-{MODEL}> float16
 
-# สรุปผล + เทียบกับ B0/B1 (paired bootstrap, Wilcoxon, McNemar, Holm)
-python -m src.summarize --experiment E1 --compare B0 B1
+import glob
+for cfg in sorted(glob.glob(f"configs/E1/*_{MODEL}.yaml")):
+    for fold in range(5):
+        !python run_experiment.py --config {cfg} --fold {fold} --resume
+```
+
+ถ้า session หลุด รันเซลล์เริ่มต้น + เปิด vLLM + เซลล์นี้ซ้ำได้เลย `--resume` จะข้ามส่วนที่เสร็จแล้ว
+รัน fold 0 ก่อนแล้วเช็กเวลาและค่าใช้จ่ายจริงเทียบกับที่ประมาณ
+
+```python
+# สรุปผล + เทียบกับ B0/B1 (paired bootstrap, Wilcoxon, McNemar, Holm) — รันบน CPU ได้
+!python -m src.summarize --experiment E1 --compare B0 B1
 ```
 
 ### เฟส 5 — E2 Few-shot (สัปดาห์ 7–8)
 
+**Notebook:** `05_E2_fewshot.ipynb` · **Runtime:** ตามโมเดลหลักที่เลือกจาก E1
 **ได้:** ตาราง E2, ค่าตั้ง few-shot ที่ดีที่สุด
 
-```bash
+```python
 # k = 1, 3, 5 × random / retrieval × 2 โมเดล × 5 fold
-for cfg in configs/E2/*.yaml; do
-  for f in 0 1 2 3 4; do
-    python run_experiment.py --config "$cfg" --fold "$f"
-  done
-done
+for cfg in sorted(glob.glob(f"configs/E2/*_{MODEL}.yaml")):
+    for fold in range(5):
+        !python run_experiment.py --config {cfg} --fold {fold} --resume
 
-python -m src.summarize --experiment E2 --compare E1_Z2
+!python -m src.summarize --experiment E2 --compare E1_Z2
 ```
 
+few-shot เพิ่มจำนวนภาพต่อ call ให้ตั้ง `--limit-mm-per-prompt` ใน `start_vllm.sh` ให้พอกับ k = 5
 ตัวอย่าง few-shot ต้องมาจาก train fold ของรอบนั้นเท่านั้น `pipeline.py` ต้องตรวจเรื่องนี้ทุกครั้ง
 
 ### เฟส 6 — E3 Segmentation (สัปดาห์ 9–10)
 
+**Notebook:** `06_E3_segmentation.ipynb` · **Runtime:** L4 / A100 สำหรับเทรน YOLO, T4 สำหรับ inference
 **ได้:** ตาราง E3 แบบ 2 × 2
 
 เตรียม segmentation ได้คู่ขนานตั้งแต่สัปดาห์ 3 เพราะต้องใช้เวลาเทรน:
 
-```bash
-# เทรน YOLOv8x-seg ด้วย FoodSeg103 ตามขั้นตอนในเล่มงานต้นแบบ
-python -m src.segmentation.train_yolo --data <path>/foodseg103.yaml
+```python
+# ดาวน์โหลด FoodSeg103 ลง /content (ไม่ต้องเก็บบน Drive)
+!python -m src.segmentation.get_foodseg103 --dest /content/foodseg103
 
-# ตัดพื้นหลังภาพขนม 201 ภาพ และภาพตัวแทนกล่อง (SAM 3, prompt "box")
-python -m src.segmentation.segment_desserts
-python -m src.segmentation.segment_boxes --prompt box
+# เทรน YOLOv8x-seg ตามขั้นตอนในเล่มงานต้นแบบ — เซฟ checkpoint ลง Drive (weights/)
+!python -m src.segmentation.train_yolo --data /content/foodseg103/data.yaml --project weights/yolo_foodseg103
+
+# ถ้า session หลุดระหว่างเทรน: เทรนต่อจาก checkpoint ล่าสุด
+!python -m src.segmentation.train_yolo --resume weights/yolo_foodseg103/train/weights/last.pt
+
+# ตัดพื้นหลังภาพขนม 201 ภาพ และภาพตัวแทนกล่อง (SAM 3, prompt "box") → เก็บใน data/processed/ บน Drive
+!python -m src.segmentation.segment_desserts --weights weights/yolo_foodseg103/train/weights/best.pt
+!python -m src.segmentation.segment_boxes --prompt box
 
 # สุ่มตรวจด้วยตา 50 + 50 ภาพ แล้วสกัด SigLIP embedding ของภาพที่ตัดแล้ว
-python -m src.segmentation.sample_for_review --n 50
-python -m src.baselines.siglip --extract --segmented
+!python -m src.segmentation.sample_for_review --n 50
+!python -m src.baselines.siglip --extract --segmented
 ```
 
-รัน 2 × 2:
+segment ภาพครั้งเดียวแล้วเก็บผลบน Drive การทดลอง E3 ไม่ต้องรัน YOLO/SAM ซ้ำ จึงใช้ GPU เฉพาะ VLM
 
-```bash
-for cfg in configs/E3/*.yaml; do
-  for f in 0 1 2 3 4; do
-    python run_experiment.py --config "$cfg" --fold "$f"
-  done
-done
+```python
+for cfg in sorted(glob.glob(f"configs/E3/*_{MODEL}.yaml")):
+    for fold in range(5):
+        !python run_experiment.py --config {cfg} --fold {fold} --resume
 
-python -m src.summarize --experiment E3
+!python -m src.summarize --experiment E3
 ```
 
 ### เฟส 7 — E4 ข้อมูลขนาดขนม (สัปดาห์ 11–12)
 
+**Notebook:** `07_E4_size.ipynb` · **Runtime:** ตามโมเดลหลัก
 **ได้:** ตาราง E4, MAE ของขนาดที่ VLM ประมาณ
 
-```bash
+```python
 # S0, S1, S2, S3, S4, S2-noise × 2 โมเดล × 5 fold
-for cfg in configs/E4/*.yaml; do
-  for f in 0 1 2 3 4; do
-    python run_experiment.py --config "$cfg" --fold "$f"
-  done
-done
+for cfg in sorted(glob.glob(f"configs/E4/*_{MODEL}.yaml")):
+    for fold in range(5):
+        !python run_experiment.py --config {cfg} --fold {fold} --resume
 
-python -m src.summarize --experiment E4 --size-mae --report-empty-candidates
+!python -m src.summarize --experiment E4 --size-mae --report-empty-candidates
+```
 
-# รันค่าตั้งสุดท้ายกับทุกโมเดลจาก E1 เพื่อได้ตารางรวม
-python run_experiment.py --config configs/final.yaml --all-models --folds 0 1 2 3 4
+รันค่าตั้งสุดท้ายกับทุกโมเดลจาก E1 เพื่อได้ตารางรวม (ทีละโมเดล เปลี่ยน runtime ตามขนาดโมเดล):
+
+```python
+for fold in range(5):
+    !python run_experiment.py --config configs/final.yaml --model {MODEL} --fold {fold} --resume
 ```
 
 ### เฟส 8 — ประเมิน blind โดยผู้เชี่ยวชาญ (สัปดาห์ 12)
 
+**Notebook:** `08_blind_eval.ipynb` · **Runtime:** CPU
 **ได้:** คะแนนผู้เชี่ยวชาญ, Krippendorff's α
 
-```bash
+```python
 # สุ่ม 40 ภาพจาก test fold, เอา top-3 ของ 3 ระบบมาสลับลำดับและซ่อนชื่อ
-python -m src.blind.make_form --n 40 --systems B1 E1_best final
+# ได้ไฟล์ภาพ + CSV สำหรับทำ Google Form และไฟล์เฉลยว่าคำตอบไหนมาจากระบบไหน (เก็บแยก ห้ามแชร์ผู้ประเมิน)
+!python -m src.blind.make_form --n 40 --systems B1 E1_best final
 
-# หลังเก็บคะแนน: ถอดรหัสระบบ, α, Friedman + Wilcoxon/Holm, Spearman กับ metric อัตโนมัติ
-python -m src.blind.analyze --responses data/processed/blind_responses.csv
+# หลังเก็บคะแนน (export คำตอบจาก Google Form เป็น CSV ลง data/processed/)
+# ถอดรหัสระบบ, α, Friedman + Wilcoxon/Holm, Spearman กับ metric อัตโนมัติ
+!python -m src.blind.analyze --responses data/processed/blind_responses.csv
 ```
 
 ### เฟส 9 — วิเคราะห์และเขียน (สัปดาห์ 13–14)
 
+**Notebook:** `09_analysis.ipynb` · **Runtime:** CPU
 **ได้:** บทที่ 4–5, รูปและตารางทั้งหมด
 
-```bash
+```python
 # สุ่มภาพที่ทายผิด 50 ภาพเพื่อจัดหมวดสาเหตุ
-python -m src.summarize --error-sample 50 --config configs/final.yaml
+!python -m src.summarize --error-sample 50 --config configs/final.yaml
 
-# สร้างรูปและตารางทั้งหมดจาก results/ ด้วยสคริปต์เดียว
-python make_figures.py
+# สร้างรูปและตารางทั้งหมดจาก results/ ด้วยสคริปต์เดียว → figures/ บน Drive
+!python make_figures.py
 ```
 
-**ตรวจว่ารันซ้ำได้ก่อนส่ง:** clone repo ใหม่ แล้วรัน 1 การทดลองจาก cache ต้องได้ตัวเลขเดิม
+ในการสรุปต้นทุน ให้รายงานชนิด GPU ของ Colab ที่ใช้จริง (T4 / L4 / A100) แทน VRAM ของเครื่อง
+เพราะเวลาต่อภาพขึ้นกับชนิด GPU และ `vlm_client` บันทึกชนิด GPU ไว้ใน log ทุก call แล้ว
 
-```bash
-git clone <repo-url> /tmp/repro && cd /tmp/repro
-cp -r <path>/runs ./runs                 # ใช้ cache เดิม ไม่ต้องเรียก API ซ้ำ
-python run_experiment.py --config configs/final.yaml --fold 0 --cache-only
+**ตรวจว่ารันซ้ำได้ก่อนส่ง:** เปิด Colab session ใหม่ (Runtime → Disconnect and delete runtime)
+รันเซลล์เริ่มต้น แล้วรัน 1 การทดลองจาก cache ต้องได้ตัวเลขเดิม
+
+```python
+!python run_experiment.py --config configs/final.yaml --fold 0 --cache-only
 ```
 
 ---
@@ -411,10 +575,12 @@ python run_experiment.py --config configs/final.yaml --fold 0 --cache-only
 ## กติกาที่ใช้ตลอดงาน
 
 - **ห้ามดูผลบน test fold ก่อน freeze prompt** ทุกการปรับแต่งทำบน dev set เท่านั้น
-- **ทุก call ของ VLM บันทึกลง JSONL** เพื่อคำนวณ metric ใหม่ได้โดยไม่ต้องเรียกซ้ำ
+- **ทุก call ของ VLM บันทึกลง JSONL บน Drive** เพื่อคำนวณ metric ใหม่ได้โดยไม่ต้องเรียกซ้ำ
 - **ใช้ข้อมูลดิบเท่านั้น** ไม่ใช้ไฟล์ที่งานต้นแบบประมวลผลแล้ว
 - **ไม่เทียบตัวเลขกับเล่มงานต้นแบบ** อ้างเล่มเฉพาะเป็นแนวทางด้านขั้นตอน
-- **สำรอง `runs/` ไป Google Drive ทุกวัน** ระหว่างรันการทดลอง
+- **ของที่ต้องเก็บถาวรต้องอยู่บน Drive หรือ GitHub** อะไรที่อยู่ใน `/content` อย่างเดียวจะหายเมื่อ session ปิด
+- **แก้โค้ดแล้ว push ทันที** ไม่แก้ไฟล์ใน `/content` ทิ้งไว้ข้าม session
+- **ใช้ CPU runtime เมื่องานไม่ต้องใช้ GPU** และกด Disconnect เมื่อรันเสร็จ เพื่อประหยัด compute units
 - นัดคุยอาจารย์ท้ายเฟส 1, 3, 4 และ 7
 
 ## ตรวจก่อนเชื่อผล
@@ -423,10 +589,10 @@ python run_experiment.py --config configs/final.yaml --fold 0 --cache-only
 
 - [ ] ใช้ prompt เวอร์ชันที่ freeze แล้ว (เช็ก git tag ใน log)
 - [ ] ไม่มีภาพ test อยู่ในตัวอย่าง few-shot
-- [ ] ประเมินครบ 171 ภาพ (หรือบอกจำนวนที่ล้มเหลว)
+- [ ] ประเมินครบ 171 ภาพ (หรือบอกจำนวนที่ล้มเหลว) — เช็กหลังใช้ `--resume` ว่าไม่มีภาพตกหล่นหรือซ้ำ
 - [ ] อัตรา JSON ผิดรูปแบบไม่เกิน 2%
 - [ ] มี 95% CI และค่า p หลัง Holm ทุกการเปรียบเทียบ
-- [ ] บันทึก model ID และวันที่รัน (โมเดล API เปลี่ยนเวอร์ชันได้)
+- [ ] บันทึก model ID, วันที่รัน และชนิด GPU (โมเดล API เปลี่ยนเวอร์ชันได้)
 
 ---
 
