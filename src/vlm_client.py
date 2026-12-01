@@ -1,0 +1,233 @@
+import argparse
+import base64
+import hashlib
+import io
+import json
+import mimetypes
+import os
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import yaml
+from openai import APIError, OpenAI, RateLimitError
+
+try:
+    import torch
+except ImportError:
+    torch = None
+
+
+def load_config(config_path: str = "config.yaml") -> dict:
+    with open(config_path, "r", encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def get_gpu_name() -> str:
+    if torch is not None and torch.cuda.is_available():
+        return torch.cuda.get_device_name(0)
+    return "CPU"
+
+
+def _encode_image(img_input) -> tuple[str, str]:
+    """รับ path ของไฟล์ภาพ หรือ PIL.Image แล้วแปลงเป็น (data_url, sha256_hash)"""
+    if isinstance(img_input, (str, Path)):
+        path = Path(img_input)
+        raw_bytes = path.read_bytes()
+        mime, _ = mimetypes.guess_type(str(path))
+        mime = mime or "image/jpeg"
+    else:
+        buf = io.BytesIO()
+        img_input.save(buf, format="PNG")
+        raw_bytes = buf.getvalue()
+        mime = "image/png"
+
+    b64 = base64.b64encode(raw_bytes).decode("utf-8")
+    digest = hashlib.sha256(raw_bytes).hexdigest()[:16]
+    return f"data:{mime};base64,{b64}", digest
+
+
+def _extract_json(text: str) -> dict:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        if lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        cleaned = "\n".join(lines).strip()
+    return json.loads(cleaned)
+
+
+def ask(
+    model: str,
+    images: list,
+    prompt: str,
+    schema: dict | None = None,
+    run_id: str = "default",
+    meta: dict | None = None,
+    use_cache: bool = True,
+    config_path: str = "config.yaml",
+) -> dict | str:
+    cfg = load_config(config_path)
+    m_cfg = cfg["models"][model]
+    seed = cfg.get("seed", 42)
+    prompt_version = cfg.get("prompt_version", "v1")
+    runs_dir = Path(cfg["paths"]["runs"])
+    cache_dir = runs_dir / "cache"
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    encoded_images = []
+    image_hashes = []
+    image_labels = []
+    for img in images:
+        data_url, digest = _encode_image(img)
+        encoded_images.append(data_url)
+        image_hashes.append(digest)
+        image_labels.append(str(img) if isinstance(img, (str, Path)) else f"pil:{digest}")
+
+    # สร้าง Cache Key จาก model_id + prompt_version + prompt + ภาพ + schema
+    cache_payload = json.dumps(
+        {
+            "model_id": m_cfg["model_id"],
+            "prompt_version": prompt_version,
+            "prompt": prompt,
+            "image_hashes": image_hashes,
+            "schema": schema,
+            "seed": seed,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    cache_key = hashlib.sha256(cache_payload.encode("utf-8")).hexdigest()
+    cache_file = cache_dir / f"{cache_key}.json"
+
+    if use_cache and cache_file.exists():
+        cached = json.loads(cache_file.read_text(encoding="utf-8"))
+        return cached["parsed"] if schema else cached["raw_response"]
+
+    api_key = (
+        "EMPTY"
+        if m_cfg["backend"] == "vllm"
+        else os.environ.get(m_cfg.get("api_key_env", "VLM_API_KEY"), "")
+    )
+    if m_cfg["backend"] != "vllm" and not api_key:
+        raise RuntimeError(f"ไม่พบ API key ใน environment variable: {m_cfg.get('api_key_env')}")
+
+    client = OpenAI(base_url=m_cfg.get("base_url"), api_key=api_key)
+
+    content = [{"type": "text", "text": prompt}]
+    for data_url in encoded_images:
+        content.append({"type": "image_url", "image_url": {"url": data_url}})
+
+    req_kwargs = {
+        "model": m_cfg["model_id"],
+        "temperature": 0,
+        "messages": [{"role": "user", "content": content}],
+    }
+    if m_cfg["backend"] == "vllm":
+        req_kwargs["seed"] = seed
+
+    if schema is not None:
+        req_kwargs["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "structured_output",
+                "strict": True,
+                "schema": schema,
+            },
+        }
+
+    json_retries = 0
+    max_json_attempts = 2 if schema is not None else 1
+    raw_text = ""
+    parsed = None
+    tokens = {}
+    elapsed_s = 0.0
+
+    for attempt in range(max_json_attempts):
+        # Retry อัตโนมัติเมื่อติด API / Rate limit
+        for api_try in range(5):
+            try:
+                t0 = time.time()
+                resp = client.chat.completions.create(**req_kwargs)
+                elapsed_s = round(time.time() - t0, 3)
+                raw_text = resp.choices[0].message.content or ""
+                if resp.usage:
+                    tokens = {
+                        "prompt_tokens": resp.usage.prompt_tokens,
+                        "completion_tokens": resp.usage.completion_tokens,
+                        "total_tokens": resp.usage.total_tokens,
+                    }
+                break
+            except (RateLimitError, APIError) as e:
+                if api_try == 4:
+                    raise
+                wait_s = 2 ** (api_try + 1)
+                print(f"[vlm_client] API error ({e}), retrying in {wait_s}s...")
+                time.sleep(wait_s)
+
+        if schema is None:
+            break
+
+        try:
+            parsed = _extract_json(raw_text)
+            break
+        except json.JSONDecodeError:
+            json_retries += 1
+            if attempt + 1 >= max_json_attempts:
+                raise ValueError(f"JSON ผิดรูปแบบหลังลองซ้ำ {json_retries} ครั้ง: {raw_text[:200]}")
+
+    record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "cache_key": cache_key,
+        "model": model,
+        "model_id": m_cfg["model_id"],
+        "prompt_version": prompt_version,
+        "images": image_labels,
+        "elapsed_s": elapsed_s,
+        "gpu": get_gpu_name(),
+        "tokens": tokens,
+        "json_retries": json_retries,
+        "raw_response": raw_text,
+        "parsed": parsed,
+        "meta": meta or {},
+    }
+
+    # เขียน log ลง Drive และ flush ทันทีกันข้อมูลหายถ้า Colab หลุด
+    log_path = runs_dir / f"{run_id}.jsonl"
+    with open(log_path, "a", encoding="utf-8") as lf:
+        lf.write(json.dumps(record, ensure_ascii=False) + "\n")
+        lf.flush()
+
+    # บันทึก cache
+    cache_file.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return parsed if schema is not None else raw_text
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--image", required=True)
+    parser.add_argument("--prompt", required=True)
+    parser.add_argument("--json-schema", default=None)
+    parser.add_argument("--run-id", default="setup_test")
+    parser.add_argument("--no-cache", action="store_true")
+    args = parser.parse_args()
+
+    schema_obj = None
+    if args.json_schema:
+        with open(args.json_schema, "r", encoding="utf-8") as sf:
+            schema_obj = json.load(sf)
+
+    out = ask(
+        model=args.model,
+        images=[args.image],
+        prompt=args.prompt,
+        schema=schema_obj,
+        run_id=args.run_id,
+        use_cache=not args.no_cache,
+    )
+    print(json.dumps(out, ensure_ascii=False, indent=2) if isinstance(out, dict) else out)

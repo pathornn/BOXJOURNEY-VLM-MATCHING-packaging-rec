@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "properties": {
+    "dessert_name": {
+      "type": "string",
+      "description": "ชื่อชนิดของขนมในภาพ"
+    },
+    "description": {
+      "type": "string",
+      "description": "คำอธิบายลักษณะขนมสั้นๆ 1 ประโยค"
+    }
+  },
+  "required": ["dessert_name", "description"],
+  "additionalProperties": false
+}

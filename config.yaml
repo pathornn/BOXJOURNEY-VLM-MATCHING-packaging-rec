@@ -1,0 +1,48 @@
+seed: 42
+
+paths: # path ใน repo (data/processed, runs, ... เป็น symlink ไป Drive)
+  raw: data/raw
+  processed: data/processed
+  runs: runs
+  results: results
+  weights: weights
+
+models:
+  # VLM open-weight (รันบน Google Colab ผ่าน vLLM)
+  qwen3vl-2b:
+    backend: vllm
+    model_id: "Qwen/Qwen3-VL-2B-Instruct"
+    base_url: "http://localhost:8000/v1"
+    dtype: float16   # T4
+
+  qwen3vl-4b:
+    backend: vllm
+    model_id: "Qwen/Qwen3-VL-4B-Instruct"
+    base_url: "http://localhost:8000/v1"
+    dtype: float16   # T4
+
+  qwen3vl-8b:
+    backend: vllm
+    model_id: "Qwen/Qwen3-VL-8B-Instruct"
+    base_url: "http://localhost:8000/v1"
+    dtype: auto      # L4 / A100 หรือรุ่น quantized บน T4
+
+  # VLM เชิงพาณิชย์ผ่าน API (Google Gemini API)
+  api-main:
+    backend: api
+    model_id: "gemini-3.8-flash"
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+    api_key_env: VLM_API_KEY
+
+  # Embedding / Baseline B1 / Stage 2 Candidate Filtering
+  siglip:
+    checkpoint: "google/siglip-so400m-patch14-384"
+
+pipeline:
+  tau: 0.5           # เกณฑ์ประเภทใน stage 1 (ตั้งจาก dev)
+  K: 24              # จำนวน candidate ใน stage 2
+  top_n: 10          # จำนวนอันดับที่ให้ VLM ตอบใน stage 3
+  permutations: 3    # จำนวนรอบที่สลับลำดับ grid
+  repeats: 3         # รันซ้ำต่อเงื่อนไขเพื่อวัดความแปรปรวน
+
+prompt_version: v1
