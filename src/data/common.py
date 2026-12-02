@@ -20,6 +20,10 @@ DEFAULT_DESSERT_CATEGORIES = {
     "bread": "ขนมปัง",
     "macaron": "มาการอง",
     "pie_tart": "พาย/ทาร์ต",
+    "pastry_bun": "ขนมเปี๊ยะ",
+    "luk_chup": "ลูกชุบ",
+    "cream_puff": "ชูครีม",
+    "brownie": "บราวนี่",
     "other": "อื่นๆ",
 }
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
