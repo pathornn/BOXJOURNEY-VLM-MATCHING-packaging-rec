@@ -30,7 +30,7 @@ models:
   # VLM เชิงพาณิชย์ผ่าน API (Google Gemini API)
   api-main:
     backend: api
-    model_id: "gemini-3.8-flash"
+    model_id: "gemini-2.5-flash"
     base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
     api_key_env: VLM_API_KEY
 

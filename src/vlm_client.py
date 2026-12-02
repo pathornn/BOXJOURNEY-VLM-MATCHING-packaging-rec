@@ -115,7 +115,12 @@ def ask(
     if m_cfg["backend"] != "vllm" and not api_key:
         raise RuntimeError(f"ไม่พบ API key ใน environment variable: {m_cfg.get('api_key_env')}")
 
-    client = OpenAI(base_url=m_cfg.get("base_url"), api_key=api_key)
+    client = OpenAI(
+        api_key=api_key,
+        base_url=base_url,
+        timeout=30.0,
+        max_retries=0,
+    )
 
     content = [{"type": "text", "text": prompt}]
     for data_url in encoded_images:
