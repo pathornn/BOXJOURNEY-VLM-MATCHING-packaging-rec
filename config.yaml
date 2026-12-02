@@ -50,7 +50,7 @@ prompt_version: v1
 # ===== เฟส 1: เตรียมข้อมูล (src/data/) =====
 data:
   box_types: [CakeBox, FlatPastryBox, SnackBox, CookieBagBox]   # 4 ประเภทที่มีภาพ
-  dessert_categories:            # รหัสที่ใช้ใน CSV: ชื่อไทยที่แสดงในเครื่องมือติด tag
+  dessert_categories:
     cake: เค้กก้อน
     cupcake: คัพเค้ก
     cookie: คุกกี้
@@ -58,6 +58,10 @@ data:
     bread: ขนมปัง
     macaron: มาการอง
     pie_tart: พาย/ทาร์ต
+    pastry_bun: ขนมเปี๊ยะ
+    luk_chup: ลูกชุบ
+    cream_puff: ชูครีม
+    brownie: บราวนี่
     other: อื่นๆ
   positive_threshold: 0.5        # r >= ค่านี้นับเป็น positive (L1, L2, L3)
   dev_size: 30                   # dev set สำหรับออกแบบ prompt (ไม่รายงานผล)
