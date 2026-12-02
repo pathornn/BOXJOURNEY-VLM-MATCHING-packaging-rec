@@ -1,11 +1,9 @@
-Environment & Secrets
-
+# ===== Environment & Secrets =====
 .env
 .env.*
 !.env.example
 
-Symlinks & Data Directories (เก็บข้อมูลจริงบน Google Drive ห้าม commit)
-
+# ===== Symlinks & Data Directories (เก็บข้อมูลจริงบน Google Drive ห้าม commit) =====
 data
 data/
 runs
@@ -17,8 +15,7 @@ figures/
 weights
 weights/
 
-Model Weights & Checkpoints
-
+# ===== Model Weights & Checkpoints =====
 *.pt
 *.pth
 *.keras
@@ -27,19 +24,17 @@ Model Weights & Checkpoints
 *.onnx
 *.bin
 
-Python & Virtual Environments
-
+# ===== Python & Virtual Environments =====
 .venv/
 venv/
 env/
-pycache/
+__pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
 .ipynb_checkpoints/
 
-IDE & OS
-
+# ===== IDE & OS =====
 .vscode/
 .idea/
 .DS_Store

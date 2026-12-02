@@ -350,33 +350,46 @@ size: none
 
 ### เฟส 1 — เตรียมข้อมูล (สัปดาห์ 1–2)
 
-**Notebook:** `01_data.ipynb` · **Runtime:** CPU
-**ได้:** `catalog_groups.csv`, `ground_truth_L1/L2/L3.csv`, `splits.json`, `dessert_tags.csv`, `dessert_sizes.csv`
+**Notebook:** `01_data.ipynb` · **Runtime:** CPU · โค้ดอยู่ใน `src/data/`
+**ได้:** `catalog_groups.csv`, `ground_truth_L1/L2/L3.csv`, `dessert_tags.csv`, `splits.json`, `dessert_sizes.csv`, `data_card.md`
+
+`data/raw` บน Drive ต้องมีเฉพาะข้อมูลดิบ 5 รายการ: `images/` (`bakery/`, `packaging/<ประเภท>/<ขนาด>/<SKU>/`),
+`user_state.json`, `labeled_df.csv`, `package_structure.json`, `packaging_data.json`
+
+**ส่วนอัตโนมัติ** (รันได้ทันที):
 
 ```python
-# 1.1 คัดลอกเฉพาะข้อมูลดิบจากโฟลเดอร์งานต้นแบบ (บน Drive) แล้วทำ data_inventory.md
-SRC = "/content/drive/MyDrive/2026/PROJECTS/UNIVERSITY/YEAR 3 Term 2/AUCC/BoxJourney_2026-08-30"
-!python -m src.data.copy_raw --source "{SRC}" --dest "{DRIVE_ROOT}/data/raw"
-!python -m src.data.inventory                 # นับไฟล์, ตรวจภาพเสีย/ซ้ำ
-
-# 1.2 tag ชนิดขนม (สมาชิก 2 คนกรอกใน Google Sheet แยกกัน แล้ว export เป็น CSV ลง data/processed/)
-!python -m src.data.merge_dessert_tags --a data/processed/tags_a.csv --b data/processed/tags_b.csv
-
-# 1.3 catalog กล่อง (4 ประเภท, จัดกลุ่ม ประเภท+ขนาด)
-!python -m src.data.build_catalog
-
-# 1.4 ground truth 3 ระดับจาก label รายคน (user_state.json)
-!python -m src.data.build_ground_truth
-
-# 1.5 แบ่ง dev 30 ภาพ + 5-fold ของ 171 ภาพ
-!python -m src.data.make_splits
-
-# 1.6 ขนาดขนม (เฉลี่ยของ 2 คน + ชุดมี noise ±20%)
-!python -m src.data.make_sizes --a data/processed/sizes_a.csv --b data/processed/sizes_b.csv
+!python -m pytest tests/test_data.py -q        # unit test
+!python -m src.data.inventory                  # 1.1 นับไฟล์, ขนาดภาพ, ภาพเสีย/ซ้ำ -> data_inventory.md
+!python -m src.data.build_catalog              # 1.3 SKU 4 ประเภท + กลุ่ม (ประเภท, ขนาด) + ภาพตัวแทน
+!python -m src.data.build_ground_truth         # 1.4 L1/L2/L3 จาก user_state.json + ตรวจกับ labeled_df.csv
 ```
 
-**ไม่คัดลอก** ไฟล์ที่งานต้นแบบประมวลผลแล้ว: `labeled_df_majority.csv`, `labeled_majority_aug.csv`,
-`augmented_images/`, ไฟล์ `.npy`, โมเดล `.keras`
+**ส่วนที่ต้องใช้คน** (เครื่องมือ ipywidgets ใน notebook บันทึกลง `data/processed/annotations/` ทุกครั้งที่กด):
+
+```python
+from src.data.annotate import annotate_tags, annotate_reps, annotate_sizes
+annotate_tags(annotator="a")                   # 1.2 คนที่ 1 (คนที่ 2 ใช้ "b" ใน session ของตัวเอง)
+!python -m src.data.merge_dessert_tags         #     Cohen's kappa + รายการที่ไม่ตรงกัน
+annotate_tags(annotator="c", only="data/processed/annotations/tags_to_adjudicate.csv")   # คนที่ 3 ตัดสิน
+annotate_reps(annotator="ab")                  # 1.3 เลือกภาพตัวแทนกลุ่ม แล้วรัน build_catalog ซ้ำ
+!python -m src.data.make_sizes --write-reference   # 1.6 ร่างตารางขนาดมาตรฐาน (ทีมตรวจ/แก้)
+annotate_sizes(annotator="a")                  #     คนที่ 1 และ 2 ประมาณ W, L, H แยกกัน
+!python -m src.data.make_sizes                 #     ค่าเฉลี่ย + ความต่าง + ชุด noise ±20%
+```
+
+**หลังคนทำครบ:**
+
+```python
+!python -m src.data.make_splits                # 1.5 dev 30 ภาพ (ผู้เลเบล ≥ 2) + 5-fold stratified ตามชนิดขนม
+!python -m src.data.data_card                  # data card + รูป 6 รูปใน figures/
+```
+
+ค่าตั้งของเฟสนี้อยู่ใน `config.yaml` หัวข้อ `data:` (ประเภทกล่อง, ชนิดขนม, เกณฑ์ r ≥ 0.5, ขนาด dev, จำนวน fold, noise)
+SKU ที่ขนาดเป็นค่า placeholder (เช่น 1×1×1) จะถูกแยกเป็นกลุ่มละ SKU ไม่รวมกันเป็นกลุ่มเดียว
+
+**ไม่ใช้** ไฟล์ที่งานต้นแบบประมวลผลแล้ว: `labeled_df_majority.csv`, `labeled_majority_aug.csv`, `augmented_images/`,
+`product_features.json`, `bakery_images.json`, `package_structure_without_image.json`, `packaging_id.json`, ไฟล์ `.npy`, โมเดล `.keras`
 
 ### เฟส 2 — โค้ดประเมินผลและ baseline (สัปดาห์ 3–4)
 
