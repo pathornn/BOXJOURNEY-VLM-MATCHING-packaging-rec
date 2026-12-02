@@ -117,7 +117,7 @@ def ask(
 
     client = OpenAI(
         api_key=api_key,
-        base_url=mcfg.get("base_url"),
+        base_url=(cfg["models"][model] if "models" in cfg else cfg).get("base_url"),
         timeout=30.0,
         max_retries=0,
     )
