@@ -4,8 +4,8 @@
 !.env.example
 
 # ===== Symlinks & Data Directories (เก็บข้อมูลจริงบน Google Drive ห้าม commit) =====
-data
-data/
+/data
+/data/
 runs
 runs/
 results
