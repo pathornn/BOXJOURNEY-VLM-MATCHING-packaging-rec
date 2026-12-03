@@ -1,0 +1,6 @@
+# เฟส 3 ablation: ข้าม stage 1 (candidate จาก SigLIP อย่างเดียว) + stage 3
+name: dev_z3_v0
+model: qwen3vl-4b
+stage1: false
+stage2: {mode: none, K: 24}
+stage3: {enabled: true, prompt: stage3_v0a, top_n: 10, permutations: 3}

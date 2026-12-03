@@ -5,6 +5,7 @@ import io
 import json
 import mimetypes
 import os
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,6 +17,13 @@ try:
     import torch
 except ImportError:
     torch = None
+
+
+_LOG_LOCK = threading.Lock()
+
+
+class CacheMiss(RuntimeError):
+    """ใช้กับ cache_only=True: คำถามนี้ไม่มีใน cache (ใช้ตรวจว่ารันซ้ำจาก cache ได้ครบ)"""
 
 
 def load_config(config_path: str = "config.yaml") -> dict:
@@ -59,6 +67,13 @@ def _extract_json(text: str) -> dict:
     return json.loads(cleaned)
 
 
+def _write_log(log_path: Path, record: dict) -> None:
+    with _LOG_LOCK:          # เรียกพร้อมกันหลาย thread ได้ (run_experiment --workers)
+        with open(log_path, "a", encoding="utf-8") as lf:
+            lf.write(json.dumps(record, ensure_ascii=False) + "\n")
+            lf.flush()
+
+
 def ask(
     model: str,
     images: list,
@@ -68,11 +83,18 @@ def ask(
     meta: dict | None = None,
     use_cache: bool = True,
     config_path: str = "config.yaml",
+    cache_tag: str | None = None,
+    prompt_version: str | None = None,
+    cache_only: bool = False,
 ) -> dict | str:
+    """cache_tag: ใส่เมื่อต้องการเรียกซ้ำคำถามเดิมโดยไม่ใช้ cache เดิม (เช่น "rep1" สำหรับวัดความคงที่)
+    prompt_version: ระบุเวอร์ชัน prompt ของ call นี้ (ไม่ใส่ = ใช้ค่าใน config.yaml)
+    cache_only: ไม่เรียกโมเดลจริง ถ้าไม่มีใน cache ให้ raise CacheMiss
+    ถ้าไม่ใส่ cache_tag/prompt_version cache key เหมือนเวอร์ชันก่อนทุกประการ (cache เดิมใช้ต่อได้)"""
     cfg = load_config(config_path)
     m_cfg = cfg["models"][model]
     seed = cfg.get("seed", 42)
-    prompt_version = cfg.get("prompt_version", "v1")
+    prompt_version = prompt_version or cfg.get("prompt_version", "v1")
     runs_dir = Path(cfg["paths"]["runs"])
     cache_dir = runs_dir / "cache"
     runs_dir.mkdir(parents=True, exist_ok=True)
@@ -88,15 +110,18 @@ def ask(
         image_labels.append(str(img) if isinstance(img, (str, Path)) else f"pil:{digest}")
 
     # สร้าง Cache Key จาก model_id + prompt_version + prompt + ภาพ + schema
+    payload = {
+        "model_id": m_cfg["model_id"],
+        "prompt_version": prompt_version,
+        "prompt": prompt,
+        "image_hashes": image_hashes,
+        "schema": schema,
+        "seed": seed,
+    }
+    if cache_tag is not None:
+        payload["cache_tag"] = cache_tag
     cache_payload = json.dumps(
-        {
-            "model_id": m_cfg["model_id"],
-            "prompt_version": prompt_version,
-            "prompt": prompt,
-            "image_hashes": image_hashes,
-            "schema": schema,
-            "seed": seed,
-        },
+        payload,
         sort_keys=True,
         ensure_ascii=False,
     )
@@ -105,7 +130,11 @@ def ask(
 
     if use_cache and cache_file.exists():
         cached = json.loads(cache_file.read_text(encoding="utf-8"))
+        if cached.get("error"):          # call ที่เคยล้ม (JSON ผิดรูปแบบหลัง retry) ให้ผลเดิม — รันซ้ำจาก cache ได้ตัวเลขเดิม
+            raise ValueError(f"(cache) JSON ผิดรูปแบบ: {str(cached.get('raw_response'))[:200]}")
         return cached["parsed"] if schema else cached["raw_response"]
+    if cache_only:
+        raise CacheMiss(f"ไม่มีใน cache: {image_labels} ({model}, {prompt_version})")
 
     api_key = (
         "EMPTY"
@@ -117,8 +146,8 @@ def ask(
 
     client = OpenAI(
         api_key=api_key,
-        base_url=(cfg["models"][model] if "models" in cfg else cfg).get("base_url"),
-        timeout=30.0,
+        base_url=m_cfg.get("base_url"),
+        timeout=float(m_cfg.get("timeout_s", 180)),   # grid 24 ช่องบน T4 ใช้ ~28 วินาที/call (30 วินาทีเดิมสั้นเกินไป)
         max_retries=0,
     )
 
@@ -182,6 +211,14 @@ def ask(
         except json.JSONDecodeError:
             json_retries += 1
             if attempt + 1 >= max_json_attempts:
+                fail = {
+                    "timestamp": datetime.now(timezone.utc).isoformat(), "cache_key": cache_key, "model": model,
+                    "model_id": m_cfg["model_id"], "prompt_version": prompt_version, "images": image_labels,
+                    "elapsed_s": elapsed_s, "gpu": get_gpu_name(), "tokens": tokens, "json_retries": json_retries,
+                    "raw_response": raw_text, "parsed": None, "error": "json_invalid", "meta": meta or {}}
+                _write_log(runs_dir / f"{run_id}.jsonl", fail)
+                if use_cache:
+                    cache_file.write_text(json.dumps(fail, ensure_ascii=False, indent=2), encoding="utf-8")
                 raise ValueError(f"JSON ผิดรูปแบบหลังลองซ้ำ {json_retries} ครั้ง: {raw_text[:200]}")
 
     record = {
@@ -199,12 +236,11 @@ def ask(
         "parsed": parsed,
         "meta": meta or {},
     }
+    if cache_tag is not None:
+        record["cache_tag"] = cache_tag
 
     # เขียน log ลง Drive และ flush ทันทีกันข้อมูลหายถ้า Colab หลุด
-    log_path = runs_dir / f"{run_id}.jsonl"
-    with open(log_path, "a", encoding="utf-8") as lf:
-        lf.write(json.dumps(record, ensure_ascii=False) + "\n")
-        lf.flush()
+    _write_log(runs_dir / f"{run_id}.jsonl", record)
 
     # บันทึก cache
     cache_file.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")

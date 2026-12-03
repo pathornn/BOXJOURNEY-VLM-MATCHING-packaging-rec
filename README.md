@@ -422,29 +422,39 @@ positive = r ≥ 0.5 · ภาพที่ไม่มี positive ไม่น�
 ### เฟส 3 — ไปป์ไลน์ VLM และ prompt (สัปดาห์ 5)
 
 **Notebook:** `03_pipeline_dev.ipynb` · **Runtime:** T4 (ใช้ Qwen3-VL-4B ตอนพัฒนา) หรือ L4 ถ้าใช้ 8B
-**ทำบน dev set 30 ภาพเท่านั้น** · **ได้:** prompt v1 (git tag), candidate recall@24
+**ทำบน dev set 30 ภาพเท่านั้น** · **ได้:** prompt v1 (`prompts/FROZEN.json` + git tag), τ/K ใน `config.yaml`, candidate recall@K, `configs/E1/`
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `src/stage1_type.py` | VLM ให้คะแนน 0–1 ของ 4 ประเภท (+ แผ่นภาพตัวอย่างกล่อง ถ้า prompt อ้าง Image 2) → L1 ด้วย τ |
+| `src/stage2_candidates.py` | SigLIP (rep/mean/max) + คะแนนประเภท (none/hard/soft/quota) คัด K กลุ่ม · รายงาน Hit@K, R@K, oracle nDCG@5 |
+| `src/stage3_rerank.py` | grid มีหมายเลข (Set-of-Mark) · สลับลำดับทุกรอบ · Borda count |
+| `src/pipeline.py` | รวม 3 stage → L1/L2/L3 ครบทุกกลุ่ม/SKU (รูปแบบเดียวกับ `src/evaluation.py`) · กันใช้ภาพผิดชุด |
+| `run_experiment.py` | รัน config บน dev หรือ fold · `--resume` (ข้ามเฉพาะผลที่ค่าตั้งตรงกัน) · `--cache-only` · ไม่ยอมรัน fold ถ้า prompt ยังไม่ freeze |
+| `src/dev_tools.py` | วิเคราะห์ dev: baseline บน dev, กวาด τ, position bias, ความคงที่, เวลา/JSON, freeze |
+| `prompts/stage1_v0a/b.txt`, `stage3_v0a/b.txt`, `box_types.json` | prompt v0 (ภาษาอังกฤษ) และคำอธิบายประเภทกล่อง |
 
 ```python
-!bash scripts/start_vllm.sh <model-id> float16
+# stage 1: ลอง prompt หลายแบบ (ไม่รัน stage 3)
+!python run_experiment.py --config configs/dev/stage1_v0a.yaml --split dev
 
-# stage 1: ลอง prompt หลายแบบ จดผลใน prompt_log.md
-!python run_experiment.py --config configs/dev/stage1_v0.yaml --split dev
-
-# stage 2: วัด candidate recall@K (ถ้า < 0.8 ลอง K = 16, 24, 32, 48)
-!python -m src.stage2_candidates --split dev --K 24 --report-recall
-
-# stage 3: ทดสอบ rerank, เทียบสลับ 3 รอบกับรอบเดียว, รันซ้ำ 3 รอบวัดความคงที่
-!python run_experiment.py --config configs/dev/full_v0.yaml --split dev
+# stage 2: วัด candidate recall@K บน dev (ถ้า Hit@K < 0.8 ลอง K = 16, 24, 32, 48)
+!python -m src.stage2_candidates --split dev --K 16 24 32 48 --report-recall --types run:dev_stage1_v0a --mode quota
 
 # ดูภาพ grid ด้วยตาก่อนใช้จริง
 !python -m src.stage3_rerank --preview bakery_47.jpg --out figures/grid_preview.png
-from IPython.display import Image; Image("figures/grid_preview.png")
+
+# stage 3: ไปป์ไลน์เต็ม (แทนค่าที่เลือกด้วย --set) · รันซ้ำ 3 รอบวัดความคงที่
+!python run_experiment.py --config configs/dev/full_v0a.yaml --split dev --set tau=0.4 --set stage2.K=24 --repeats 3
 ```
 
-ค่า τ, K และ prompt ที่ได้ ต้อง commit กลับ GitHub (ไฟล์ใน `/content` หายเมื่อ session ปิด):
+notebook ทำทุกขั้นข้างบนและเลือกค่าตามกฎที่เขียนไว้ในแต่ละส่วน (บันทึกใน `results/dev/phase3_selection.json`)
+ผลต่อภาพอยู่ที่ `runs/preds/<ชื่อ>/dev_r<รอบ>.jsonl`, ผลประเมินที่ `results/dev/` (แยกจากผล test), log ทุก call ที่ `runs/<ชื่อ>.jsonl`
+
+freeze (เซลล์ 3.6): คัดลอก prompt ที่เลือกเป็น `stage1_v1.txt`/`stage3_v1.txt` + `prompts/FROZEN.json` (sha256),
+ใส่ τ, K, top_n, permutations และค่า stage ลง `config.yaml`, สร้าง `configs/E1/z1|z2|z3_<model>.yaml` แล้ว commit กลับ GitHub:
 
 ```python
-!git config user.email "<email>" && git config user.name "<name>"
 !git add prompts/ config.yaml configs/ prompt_log.md
 !git commit -m "Freeze prompt v1"
 !git tag prompt-v1-frozen
@@ -452,6 +462,7 @@ from IPython.display import Image; Image("figures/grid_preview.png")
 ```
 
 หลังจากนี้ห้ามแก้ prompt จนจบการทดลองหลัก ถ้าจำเป็นต้องแก้ ให้จดเหตุผลและรายงานเป็นข้อจำกัด
+(`run_experiment.py --fold` ตรวจ sha256 ของ prompt กับ `FROZEN.json` ทุกครั้ง)
 
 ### เฟส 4 — E1 Zero-shot หลายโมเดล (สัปดาห์ 6)
 

@@ -1,0 +1,6 @@
+# เฟส 3: ไปป์ไลน์เต็ม — stage 3 prompt v0b (บอกชื่อขนม + ประเภทที่ stage 1 แนะนำ เป็นคำใบ้)
+name: dev_full_v0b
+model: qwen3vl-4b
+stage1: {enabled: true, prompt: stage1_v0a}
+stage2: {sim: rep, mode: quota, K: 24}
+stage3: {enabled: true, prompt: stage3_v0b, top_n: 10, permutations: 3}
