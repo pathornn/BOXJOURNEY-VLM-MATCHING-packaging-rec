@@ -1,0 +1,5 @@
+You are a packaging expert at a shop that sells bakery packaging. Image 1 is a dessert ({dessert}). Image 2 is a grid of {K} packaging products. Each product has a number from 1 to {K} in a black box at its top-left corner.
+
+A first check suggested these packaging types for this dessert: {type_hint}. Use this only as a hint; the picture of each product matters more.
+Choose the {top_n} products that best fit this dessert, best first. Judge whether the dessert would fit inside (height, footprint, number of pieces), whether the packaging protects it, and whether it suits how this kind of dessert is usually sold.{extra_block}
+Use only numbers shown in Image 2 and do not repeat a number. Answer in JSON only: "ranking", a list of {top_n} items, each with "box" (the number) and "reason" (one short sentence).

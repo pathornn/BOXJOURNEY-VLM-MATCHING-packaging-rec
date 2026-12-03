@@ -1,0 +1,6 @@
+# เฟส 3: ทดสอบ prompt stage 1 (ไม่มีภาพตัวอย่าง) — ไม่รัน stage 3 (ถูกและเร็ว 1 call/ภาพ)
+# L2 จึงเป็นลำดับของ stage 2 (เท่ากับ Z1) ใช้ดู L1 และ candidate recall
+name: dev_stage1_v0a
+model: qwen3vl-4b
+stage1: {enabled: true, prompt: stage1_v0a}
+stage3: {enabled: false}

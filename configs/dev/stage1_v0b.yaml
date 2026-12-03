@@ -1,0 +1,5 @@
+# เฟส 3: prompt stage 1 + แผ่นภาพตัวอย่างกล่อง 4 ประเภท (Image 2)
+name: dev_stage1_v0b
+model: qwen3vl-4b
+stage1: {enabled: true, prompt: stage1_v0b}
+stage3: {enabled: false}

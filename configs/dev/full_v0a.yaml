@@ -1,0 +1,7 @@
+# เฟส 3: ไปป์ไลน์เต็ม — stage 3 prompt v0a (ไม่บอกผล stage 1)
+# ค่า stage1.prompt / tau / stage2 ให้ notebook ส่งค่าที่เลือกแล้วมาแทน (--set หรือ overrides)
+name: dev_full_v0a
+model: qwen3vl-4b
+stage1: {enabled: true, prompt: stage1_v0a}
+stage2: {sim: rep, mode: quota, K: 24}
+stage3: {enabled: true, prompt: stage3_v0a, top_n: 10, permutations: 3}
