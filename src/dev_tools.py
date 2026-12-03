@@ -8,6 +8,10 @@
 - perm_agreement / repeat_stability   ความคงที่ระหว่างรอบสลับ และระหว่างการรันซ้ำ
 - call_stats         เวลา/token/JSON ผิดรูปแบบ จาก runs/<name>.jsonl
 - freeze             เขียน prompt v1 + FROZEN.json + ค่าใน config.yaml + config ของ E1
+v2:
+- ordering_sweep     ลอง alpha (น้ำหนักประเภท) x beta (ความนิยม) ของ stage 2 แบบไม่เรียก VLM
+- loo_choose         ประเมินแบบ leave-one-out ว่าการเลือกค่าบน dev 30 ภาพ "มองโลกในแง่ดี" เกินไปแค่ไหน
+- refuse / lambda_sweep   ผสมผล VLM กับคะแนน stage 2 ด้วย lambda ต่างๆ จากผลที่เก็บไว้ (ไม่เรียก VLM ซ้ำ)
 """
 from __future__ import annotations
 
@@ -199,6 +203,82 @@ def repeat_stability(rec_sets: list[list[dict]], k: int = 5) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+# ---------------------------------------------------------------- v2: เลือกค่าแบบไม่เรียก VLM
+
+
+def ordering_sweep(index, data, images: list[str], type_scores: dict[str, dict], alphas, betas, exclude=None,
+                   metrics=("ndcg@5", "hit@1", "hit@5", "mrr")) -> pd.DataFrame:
+    """ผลต่อภาพของการเรียง L2 ด้วย z(sim) + alpha*ประเภท + beta*ความนิยม (คือ Z1 ของ v2) -> long table"""
+    from .metrics import ranking_metrics
+    from .stage2_candidates import popularity_counts, prior_vector, select_candidates
+
+    prior = prior_vector(index.gids, popularity_counts(data.gt2, data.thr, exclude if exclude is not None else images))
+    rows = []
+    for a in alphas:
+        for b in betas:
+            for img in images:
+                rel = data.gt2.get(img, {})
+                if not rel:
+                    continue
+                r = select_candidates(index, img, 24, type_scores.get(img), mode="score", alpha=a, prior=prior, beta=b)
+                m = ranking_metrics(r["order"], rel, data.thr)
+                rows.append({"alpha": a, "beta": b, "image_id": img, **{k: m[k] for k in metrics}})
+    return pd.DataFrame(rows)
+
+
+def loo_choose(long: pd.DataFrame, keys: list[str], metric: str = "ndcg@5") -> dict:
+    """เลือกค่าที่ดีที่สุดบน dev + ค่าประมาณแบบ leave-one-out (เลือกจาก 29 ภาพ วัดกับภาพที่เหลือ)"""
+    wide = long.pivot_table(index="image_id", columns=keys, values=metric)
+    means = wide.mean()
+    best = means.idxmax()
+    picks, loo = [], []
+    for img in wide.index:
+        b = wide.drop(img).mean().idxmax()
+        picks.append(b)
+        loo.append(wide.loc[img, b])
+    return {"best": best if isinstance(best, tuple) else (best,), "in_sample": float(means.max()), "loo": float(np.nanmean(loo)),
+            "loo_picks": pd.Series([str(p) for p in picks]).value_counts().to_dict(), "table": means.unstack() if len(keys) == 2 else means}
+
+
+def refuse(records: list[dict], pipe, lam) -> dict[str, dict]:
+    """สร้างผลทำนายใหม่จากผลที่เก็บไว้ ด้วย fusion_lambda = lam (ต้องเป็นผลจาก v2 ที่เก็บคะแนน stage 2 ไว้)"""
+    out = {}
+    for r in records:
+        sc = r["stage2"].get("score")
+        if not sc:
+            raise ValueError("ผลนี้ไม่มีคะแนน stage 2 (รันด้วยโค้ด v1) — ใช้กับผลจาก 03_pipeline_v2 เท่านั้น")
+        order = sorted(sc, key=lambda g: -sc[g])
+        s2 = {"candidates": r["stage2"]["candidates"], "order": order, "score": sc}
+        out[r["image_id"]] = pipe.assemble(r["image_id"], (r.get("stage1") or {}).get("scores"), s2, r.get("stage3") or None,
+                                           fusion_lambda=lam)
+    return out
+
+
+def lambda_sweep(records: list[dict], pipe, data, lams=(0, 0.25, 0.5, 1, 2, 4, 8), metrics=("ndcg@5", "hit@1", "hit@5", "mrr")) -> pd.DataFrame:
+    from .metrics import ranking_metrics
+
+    rows = []
+    for lam in lams:
+        preds = refuse(records, pipe, lam)
+        for img, p in preds.items():
+            rel = data.gt2.get(img, {})
+            if rel:
+                m = ranking_metrics(p["L2"], rel, data.thr)
+                rows.append({"lambda": lam, "image_id": img, **{k: m[k] for k in metrics}})
+    return pd.DataFrame(rows)
+
+
+def score_position_bias(records: list[dict], K: int) -> pd.Series:
+    """โหมด score: คะแนนเฉลี่ยตามตำแหน่งใน grid (ถ้าไม่มี bias ควรใกล้กันทุกช่อง)"""
+    acc = [[] for _ in range(K)]
+    for r in records:
+        for p in (r.get("stage3") or {}).get("perms", []):
+            for i, v in enumerate(p.get("scores") or []):
+                if v is not None and i < K:
+                    acc[i].append(v)
+    return pd.Series([np.mean(a) if a else np.nan for a in acc], index=range(1, K + 1))
+
+
 # ---------------------------------------------------------------- log ของ vlm_client
 
 
@@ -270,8 +350,10 @@ def freeze(stage1_prompt: str, stage3_prompt: str, settings: dict, models: list[
     block = ("  # >>> frozen (03_pipeline_dev) — อย่าแก้ด้วยมือ\n"
              f"  stage1: {{enabled: true, prompt: stage1_v1}}\n"
              f"  stage2: {{sim: {s['stage2']['sim']}, mode: {s['stage2']['mode']}, alpha: {s['stage2'].get('alpha', 4.0)}, "
-             f"floor: {s['stage2'].get('floor', 2)}}}\n"
-             f"  stage3: {{enabled: true, prompt: stage3_v1, cell: {s['stage3'].get('cell', 224)}}}\n"
+             f"floor: {s['stage2'].get('floor', 2)}, beta: {s['stage2'].get('beta', 0.0)}}}\n"
+             f"  stage3: {{enabled: true, prompt: stage3_v1, mode: {s['stage3'].get('mode', 'rank')}, "
+             f"fusion_lambda: {'null' if s['stage3'].get('fusion_lambda') is None else s['stage3']['fusion_lambda']}, "
+             f"cell: {s['stage3'].get('cell', 224)}}}\n"
              "  # <<< frozen\n")
     text = re.sub(r"(?s)  # >>> frozen.*?  # <<< frozen\n", "", text)
     text = re.sub(r"(?m)^(  repeats:.*\n)", lambda m: m.group(1) + block, text, count=1)

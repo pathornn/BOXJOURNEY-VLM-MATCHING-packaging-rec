@@ -11,6 +11,13 @@
 
 E1: Z1 = stage1 + stage2 (stage3.enabled: false) · Z2 = เต็ม · Z3 = stage1.enabled: false (candidate จาก SigLIP อย่างเดียว)
 
+v2 (03_pipeline_v2):
+    stage2: {mode: score, alpha: 4, beta: 2}   คะแนน = z(sim) + alpha*คะแนนประเภท + beta*z(ความนิยม)
+    stage3: {mode: rank|score, fusion_lambda: 0.3}
+        fusion_lambda = null -> แบบ v1 (กลุ่มที่ VLM เลือกขึ้นก่อนเสมอ)
+        fusion_lambda = x    -> L2 เรียงด้วย คะแนน stage 2 + x * vote ของ VLM (0–1) · x = 0 คือไม่ใช้ผล VLM เลย
+    ความนิยมนับจากภาพที่ไม่ได้กำลังประเมิน: ต้องเรียก pipe.set_exclude(ภาพที่ประเมิน) ก่อน (run_experiment ทำให้)
+
 ผลทำนายต่อภาพ (รูปแบบเดียวกับ src/evaluation.py):
     L1_rank / L1_pred  จาก stage 1 (ถ้าปิด stage 1: เรียงประเภทตามคะแนน Borda รวม, L1_pred = ประเภทของ 3 อันดับแรก)
     L2  = กลุ่มที่ VLM เลือก (Borda) -> candidate ที่เหลือ (ลำดับ stage 2) -> กลุ่มอื่นทั้งหมด (ลำดับ stage 2)
@@ -24,18 +31,20 @@ import json
 import time
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 from .stage1_type import l1_from_scores, make_exemplar_sheet, run_stage1, uses_exemplars
-from .stage2_candidates import CandidateIndex, select_candidates
+from .stage2_candidates import CandidateIndex, popularity_counts, prior_vector, select_candidates
 from .stage3_rerank import run_stage3
 
 DEFAULTS = {
     "name": "unnamed",
     "model": "qwen3vl-4b",
     "stage1": {"enabled": True, "prompt": "stage1_v0a"},
-    "stage2": {"sim": "rep", "mode": "quota", "K": None, "alpha": 4.0, "floor": 2},
-    "stage3": {"enabled": True, "prompt": "stage3_v0a", "top_n": None, "permutations": None, "cell": 224},
+    "stage2": {"sim": "rep", "mode": "quota", "K": None, "alpha": 4.0, "floor": 2, "beta": 0.0},
+    "stage3": {"enabled": True, "prompt": "stage3_v0a", "mode": "rank", "top_n": None, "permutations": None, "cell": 224,
+               "fusion_lambda": None},
     "tau": None,
     "repeats": 1,
     "few_shot": None,                                  # E2 (เฟส 5)
@@ -118,6 +127,21 @@ class Pipeline:
             self.exemplar = str(make_exemplar_sheet(data, data.paths["processed"] / "pipeline" / "stage1_exemplars.jpg"))
         self.run_id = cfg["name"]
         self.cfg_hash = config_hash(cfg)
+        self.prior = self.sku_prior = None
+        self.excluded: set[str] | None = None
+
+    def set_exclude(self, images) -> None:
+        """ตั้งภาพที่กำลังประเมิน — ความนิยมจะนับจากภาพอื่นเท่านั้น (กันรั่ว)"""
+        d = self.data
+        self.excluded = set(images)
+        self.prior = prior_vector(self.index.gids, popularity_counts(d.gt2, d.thr, self.excluded))
+        self.sku_prior = dict(zip(self.index.sku_list, prior_vector(self.index.sku_list, popularity_counts(d.gt3, d.thr, self.excluded))))
+
+    def _beta(self) -> float:
+        b = float(self.cfg["stage2"].get("beta") or 0.0)
+        if b and self.prior is None:
+            raise RuntimeError("stage2.beta > 0 ต้องเรียก set_exclude(ภาพที่ประเมิน) ก่อน")
+        return b
 
     def image_path(self, image_id: str) -> str:
         return str(self.data.paths["bakery_dir"] / image_id)
@@ -142,9 +166,12 @@ class Pipeline:
 
         # ---- stage 2
         s2c = c["stage2"]
+        if self.excluded is not None and image_id not in self.excluded:
+            raise RuntimeError(f"{image_id} ไม่อยู่ในชุดที่ตั้งไว้ด้วย set_exclude — ความนิยมอาจรั่ว")
         s2 = select_candidates(self.index, image_id, int(s2c["K"]), scores, mode=s2c["mode"], tau=float(c["tau"]),
-                               alpha=float(s2c.get("alpha", 4.0)), floor=int(s2c.get("floor", 2)))
-        rec["stage2"] = {"candidates": s2["candidates"], "mode": s2["mode"]}
+                               alpha=float(s2c.get("alpha", 4.0)), floor=int(s2c.get("floor", 2)),
+                               prior=self.prior, beta=self._beta())
+        rec["stage2"] = {"candidates": s2["candidates"], "mode": s2["mode"], "score": s2["score"]}
 
         # ---- stage 3
         s3 = None
@@ -154,7 +181,7 @@ class Pipeline:
                             c["model"], int(c["stage3"]["top_n"]), int(c["stage3"]["permutations"]), self.seed, self.run_id,
                             self.grid_dir, cell=int(c["stage3"].get("cell", 224)), dessert=(s1 or {}).get("dessert", ""),
                             type_hint=hint, tiebreak=s2["candidates"], cache_tag=tag, cache_only=cache_only, meta=meta,
-                            config_path=self.config_path)
+                            config_path=self.config_path, mode=c["stage3"].get("mode", "rank"))
             for p in s3["perms"]:
                 if not p["ok"]:
                     rec["errors"].append(f"stage3 perm {p['perm']}: {p['error']}")
@@ -165,25 +192,39 @@ class Pipeline:
         rec["elapsed_s"] = round(time.time() - t0, 2)
         return rec
 
-    def assemble(self, image_id: str, scores: dict | None, s2: dict, s3: dict | None) -> dict:
+    def assemble(self, image_id: str, scores: dict | None, s2: dict, s3: dict | None, fusion_lambda="cfg") -> dict:
         d, c = self.data, self.cfg
-        top = list(s3["order"]) if s3 and s3["ok"] else []
-        seen = set(top)
-        L2 = top + [g for g in s2["candidates"] if g not in seen]
-        seen = set(L2)
-        L2 += [g for g in s2["order"] if g not in seen]
+        lam = c.get("stage3", {}).get("fusion_lambda") if fusion_lambda == "cfg" else fusion_lambda
+        ok3 = bool(s3 and s3.get("ok"))
+        if lam is not None and s2.get("score"):
+            vote = (s3 or {}).get("vote") or {}
+            fused = {g: s2["score"][g] + (float(lam) * vote.get(g, 0.0) if ok3 else 0.0) for g in self.index.gids}
+            L2 = sorted(self.index.gids, key=lambda g: (-fused[g], g))
+        else:
+            top = list(s3["order"]) if ok3 else []
+            seen = set(top)
+            L2 = top + [g for g in s2["candidates"] if g not in seen]
+            seen = set(L2)
+            L2 += [g for g in s2["order"] if g not in seen]
         assert len(L2) == len(self.index.gids) and len(set(L2)) == len(L2)
 
         sku_sim = self.index.sku_sims(image_id)
-        L3 = [s for g in L2 for s in sorted(self.index.group_skus.get(g, []), key=lambda s: -sku_sim[s])]
+        b = float(c.get("stage2", {}).get("beta") or 0.0)
+        if b and getattr(self, "sku_prior", None) is not None:
+            v = np.array(list(sku_sim.values()))
+            mu, sd = v.mean(), (v.std() or 1.0)
+            key = {s: (sku_sim[s] - mu) / sd + b * self.sku_prior[s] for s in sku_sim}
+        else:
+            key = sku_sim
+        L3 = [s for g in L2 for s in sorted(self.index.group_skus.get(g, []), key=lambda s: -key[s])]
         seen3 = set(L3)
-        L3 += sorted((s for s in self.index.sku_list if s not in seen3), key=lambda s: -sku_sim[s])
+        L3 += sorted((s for s in self.index.sku_list if s not in seen3), key=lambda s: -key[s])
 
         if scores is not None:
             r1, p1 = l1_from_scores(scores, d.box_types, float(c["tau"]))
         else:                                   # ไม่มี stage 1 (Z3) หรือ stage 1 ล้ม: ใช้ประเภทของกลุ่มที่อันดับสูง
             gtype = dict(zip(self.index.gids, self.index.gtype))
-            pts = (s3 or {}).get("points") or {}
+            pts = (s3 or {}).get("vote") or (s3 or {}).get("points") or {}
             mass = {t: sum(v for g, v in pts.items() if gtype[g] == t) for t in d.box_types}
             first = {t: next((i for i, g in enumerate(L2) if gtype[g] == t), len(L2)) for t in d.box_types}
             r1 = sorted(d.box_types, key=lambda t: (-mass[t], first[t]))

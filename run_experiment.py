@@ -149,6 +149,8 @@ def run_config(exp, split: str = "dev", fold: int | None = None, overrides: dict
     if limit:
         imgs = imgs[:limit]
     pipe = Pipeline(cfg, data, index=index, config_path=config)
+    # ความนิยม (stage2.beta) นับจากภาพที่ไม่ได้ประเมิน: dev -> 5 fold · fold k -> dev + fold อื่น
+    pipe.set_exclude(data.dev_images if split == "dev" else data.fold_images(fold))
     out = {"cfg": cfg, "records": {}, "per_image": {}}
     for r in range(int(repeats if repeats is not None else cfg.get("repeats", 1))):
         recs = run_images(pipe, imgs, pred_file(cfg["name"], tag, r, config), r, resume, cache_only, workers, verbose)
