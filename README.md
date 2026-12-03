@@ -393,23 +393,31 @@ SKU ที่ขนาดเป็นค่า placeholder (เช่น 1×1×1
 
 ### เฟส 2 — โค้ดประเมินผลและ baseline (สัปดาห์ 3–4)
 
-**Notebook:** `02_baselines.ipynb` · **Runtime:** CPU สำหรับ test และ B0, T4 สำหรับ B1
-**ได้:** `src/metrics.py` (ผ่าน test), `results/B0.csv`, `results/B1.csv`
+**Notebook:** `02_baselines.ipynb` · **Runtime:** T4 (GPU ใช้เฉพาะตอนสกัด SigLIP embedding)
+**ได้:** `src/metrics.py`, `src/stats.py` (ผ่าน test), `results/B0_*`, `results/B1_*`, `results/summary_baselines.md`
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `src/metrics.py` | L1: Jaccard, exact match, example-F1 (รายภาพ), macro/micro-F1 · L2/L3: Hit@k, P@k, R@k, nDCG@k (gain = r), MRR |
+| `src/stats.py` | bootstrap 95% CI, paired bootstrap, Wilcoxon, McNemar (exact), Holm |
+| `src/evaluation.py` | โหลด ground truth/splits/catalog และประเมินผลทุกวิธีด้วยโปรโตคอลเดียวกัน → ตารางรายภาพ |
+| `src/summarize.py` | ตารางค่าเฉลี่ย + CI และเปรียบเทียบแบบ paired → CSV + markdown |
+| `src/baselines/popular.py` | B0 กลุ่มยอดนิยมจาก train fold และ B-random (sanity check ระดับเดาสุ่ม) |
+| `src/baselines/siglip.py` | B1 SigLIP zero-shot: สกัด embedding (เก็บไว้ใช้ต่อใน stage 2 / few-shot) และประเมินผล |
 
 ```python
-# เขียน metrics และ stats ก่อนรันอะไรทั้งนั้น แล้วต้องผ่าน test
-!pytest tests/ -v
-
-# B0 — กลุ่มยอดนิยม (นับจาก train fold)
-!python -m src.baselines.popular --folds 0 1 2 3 4
-
-# B1 — SigLIP zero-shot (สกัด embedding ครั้งเดียว เก็บเป็น .npy บน Drive ใช้ต่อใน stage 2 และ few-shot)
-!python -m src.baselines.siglip --extract
-!python -m src.baselines.siglip --folds 0 1 2 3 4
-
-# ตาราง baseline + 95% CI
-!python -m src.summarize results/B0.csv results/B1.csv
+!python -m pytest tests -q                                   # metrics/stats/baseline ต้องผ่านก่อน
+!python -m src.baselines.popular                             # B0
+!python -m src.baselines.popular --random                    # B-random (ระดับเดาสุ่ม)
+!python -m src.baselines.siglip --extract                    # สกัด embedding ครั้งเดียว (GPU) -> data/processed/embeddings/
+!python -m src.baselines.siglip                              # B1 (+ B1_groupmean) เลือกข้อความ/τ บน dev
+!python -m src.summarize B0 B1 B1_groupmean B_random --compare B1:B0 B0:B_random --name baselines
+!python -m src.summarize B0 B1 B1_groupmean B_random --compare B1:B0 --name baselines --exclude-single
 ```
+
+โปรโตคอล: รายงานบนภาพ test ทั้ง 5 fold รวมกัน (171 ภาพ) ไม่รวม dev · candidate L2/L3 = กลุ่ม/SKU ที่มีภาพ ·
+positive = r ≥ 0.5 · ภาพที่ไม่มี positive ไม่นับใน Hit/P/R/MRR (nDCG ยังนับ) · ผลรายภาพเก็บใน `results/<method>_per_image.csv`
+และอันดับเต็มใน `results/rankings/<method>.json` เพื่อคำนวณ metric ใหม่ได้โดยไม่ต้องรันซ้ำ
 
 ### เฟส 3 — ไปป์ไลน์ VLM และ prompt (สัปดาห์ 5)
 
