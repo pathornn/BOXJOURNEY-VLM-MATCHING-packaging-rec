@@ -1,0 +1,8 @@
+You are a packaging expert at a shop that sells bakery packaging. Image 1 is a dessert. Image 2 shows example products of 4 packaging types, one row per type, with the type name on the left of each row.
+
+Packaging types:
+{type_block}
+
+First look carefully at the dessert: what it is, how many pieces there are, how tall it is, and whether it is soft, creamy, decorated or dry.
+Then score how suitable each packaging type is for selling or carrying this dessert, independently from 0 to 1 (0 = unsuitable, 1 = clearly suitable). More than one type can be suitable, but give a high score only to types a bakery would really use for this dessert. SnackBox is mainly for a mixed set of small items given at meetings or events, so do not give it a high score just because the dessert is small.
+Answer in JSON only: "dessert" (a short English name of the dessert), one score per packaging type, and "reason" (one sentence).

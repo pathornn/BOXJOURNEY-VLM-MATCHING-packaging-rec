@@ -166,3 +166,75 @@ def test_assemble_full_rankings():
     assert out["L1_pred"] == ["FlatPastryBox", "SnackBox"]
     out = p.assemble("x", None, s2, s3)                                                 # Z3: ไม่มี stage 1
     assert out["L1_rank"][0] == "SnackBox" and out["L1_pred"]
+
+
+# ---------------------------------------------------------------- v2
+
+
+def test_popularity_excludes_evaluated_images():
+    from src.stage2_candidates import popularity_counts, prior_vector
+    gt = {"a.jpg": {"G1": 1.0, "G2": 0.3}, "b.jpg": {"G1": 0.5}, "c.jpg": {"G2": 1.0}}
+    assert popularity_counts(gt, 0.5, []) == {"G1": 2, "G2": 1}
+    assert popularity_counts(gt, 0.5, ["a.jpg", "b.jpg"]) == {"G2": 1}       # label ของภาพที่ประเมินห้ามถูกนับ
+    v = prior_vector(["G1", "G2", "G3"], {"G1": 5, "G2": 1})
+    assert v[0] > v[1] > v[2] and abs(v.mean()) < 1e-9
+
+
+def test_score_mode_uses_alpha_and_beta():
+    idx = _FakeIndex()
+    ts = {"CakeBox": 1.0, "FlatPastryBox": 0.0, "SnackBox": 0.0, "CookieBagBox": 0.0}
+    prior = np.zeros(12); prior[11] = 50.0                                         # G11 นิยมมาก
+    r = select_candidates(idx, "x", 3, ts, mode="score", alpha=10.0)
+    assert r["candidates"] == ["G0", "G4", "G8"] and len(r["score"]) == 12
+    r = select_candidates(idx, "x", 3, ts, mode="score", alpha=0.0, prior=prior, beta=1.0)
+    assert r["candidates"][0] == "G11"
+    r0 = select_candidates(idx, "x", 4, ts, mode="quota")
+    r1 = select_candidates(idx, "x", 4, ts, mode="quota", prior=prior, beta=0.0)
+    assert r0["candidates"] == r1["candidates"]                                     # beta = 0 เหมือน v1
+
+
+def test_stage3_score_parse_and_schema():
+    from src.stage3_rerank import parse_scores
+    p = parse_scores({"scores": [{"box": 1, "score": 9}, {"box": 2, "score": 14}, {"box": 2, "score": 1},
+                                 {"box": 40, "score": 3}, {"box": 3, "score": 3}]}, K=4)
+    assert p["scores"][0] == 9 and p["scores"][1] == 10 and p["n_dup"] == 1 and p["n_invalid"] == 1
+    assert p["n_missing"] == 1 and p["scores"][3] == pytest.approx((9 + 10 + 3) / 3) and p["ok"]
+    assert not parse_scores({"scores": [{"box": 1, "score": 5}]}, K=8)["ok"]       # ขาดเกินครึ่ง
+    s = stage3_schema(10, "score", 24, notes=True)
+    assert s["required"] == ["notes", "scores"]
+    from src.stage3_rerank import uses_notes
+    assert uses_notes("stage3_s0") and uses_notes("stage3_v0c") and not uses_notes("stage3_v0a")
+
+
+def test_fusion_lambda_assemble():
+    class Idx(_FakeIndex):
+        sku_list = [f"S{i}" for i in range(12)]
+        group_skus = {f"G{i}": [f"S{i}"] for i in range(12)}
+
+        def sku_sims(self, img):
+            return {s: 0.0 for s in self.sku_list}
+
+    p = Pipeline.__new__(Pipeline)
+    p.index, p.data = Idx(), type("D", (), {"box_types": TYPES})()
+    score = {f"G{i}": float(12 - i) for i in range(12)}                            # G0 ดีสุดตาม stage 2
+    s2 = {"candidates": ["G0", "G1", "G2"], "order": sorted(score, key=lambda g: -score[g]), "score": score}
+    s3 = {"ok": True, "order": ["G2"], "vote": {"G2": 1.0}, "points": {"G2": 10}}
+    for lam, first in ((0, "G0"), (1.5, "G0"), (2.5, "G2")):
+        p.cfg = {"tau": 0.5, "stage2": {"beta": 0}, "stage3": {"fusion_lambda": lam}}
+        assert p.assemble("x", None, s2, s3)["L2"][0] == first
+    p.cfg = {"tau": 0.5, "stage2": {"beta": 0}, "stage3": {"fusion_lambda": None}}         # v1: VLM ขึ้นก่อนเสมอ
+    assert p.assemble("x", None, s2, s3)["L2"][0] == "G2"
+
+
+def test_beta_requires_exclude():
+    p = Pipeline.__new__(Pipeline)
+    p.cfg, p.prior = {"stage2": {"beta": 2.0}}, None
+    with pytest.raises(RuntimeError):
+        p._beta()
+
+
+def test_v2_prompts_render():
+    assert "{" not in render("stage1_v0c", type_block="- CakeBox: x")
+    for n in ("stage3_v0c", "stage3_s0"):
+        t = render(n, K=16, top_n=10, dessert="donut", type_hint="CakeBox", extra_block="")
+        assert "16" in t and "{" not in t.replace('"', "")

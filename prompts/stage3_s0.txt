@@ -1,0 +1,5 @@
+You are a packaging expert at a shop that sells bakery packaging. Image 1 is a dessert ({dessert}). Image 2 is a grid of {K} packaging products. Each product has a number from 1 to {K} in a black box at its top-left corner. The numbers are in random order and say nothing about quality.
+
+First write "notes": one sentence about the dessert (how many pieces, how tall, soft or decorated, sold as one piece, a set or a gift).
+Then rate every product from 0 to 10 for how well it fits this dessert: 10 = ideal, 5 = could work, 0 = unsuitable. Judge whether the dessert would fit inside (height, footprint, number of pieces), whether the packaging protects it, and whether it suits how this kind of dessert is usually sold.{extra_block} Rate each product on its own; several products can get the same score.
+Answer in JSON only: "notes", then "scores", a list with exactly one item for every number from 1 to {K}, each with "box" (the number) and "score" (0 to 10).

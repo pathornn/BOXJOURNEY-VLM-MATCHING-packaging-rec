@@ -461,6 +461,13 @@ freeze (เซลล์ 3.6): คัดลอก prompt ที่เลือก
 !git push origin main --tags        # ต้องใช้ REPO_URL ที่มี token
 ```
 
+**รอบ 2 (`03_pipeline_v2.ipynb`)** — ทำหลัง `03_pipeline_dev` และใช้ cache ของรอบแรกต่อ:
+- stage 2 โหมด `score`: คะแนน = z(ความคล้าย) + α·คะแนนประเภท + β·z(ความนิยม) · ความนิยมนับจากภาพที่ไม่ได้ประเมินเท่านั้น
+  (dev -> 5 fold, fold k -> dev + fold อื่น; `Pipeline.set_exclude` ซึ่ง `run_experiment.py` เรียกให้)
+- stage 3: prompt `stage3_v0c` (rank + notes) และ `stage3_s0` (ให้คะแนน 0–10 ทุกช่อง, `stage3.mode: score`)
+- L2 = คะแนน stage 2 + λ·vote ของ VLM (`stage3.fusion_lambda`; `null` = แบบรอบแรก) เลือก λ จากผลที่เก็บไว้
+- ทุกการเลือกค่ารายงานคู่กับค่าประมาณแบบ leave-one-out บน dev · freeze จาก notebook นี้แทนรอบแรก
+
 หลังจากนี้ห้ามแก้ prompt จนจบการทดลองหลัก ถ้าจำเป็นต้องแก้ ให้จดเหตุผลและรายงานเป็นข้อจำกัด
 (`run_experiment.py --fold` ตรวจ sha256 ของ prompt กับ `FROZEN.json` ทุกครั้ง)
 

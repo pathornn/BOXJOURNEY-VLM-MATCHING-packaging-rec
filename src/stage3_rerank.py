@@ -5,6 +5,10 @@ VLM ตอบหมายเลข top_n ช่อง เรียงจาก�
 ทำซ้ำ `permutations` รอบ โดยสลับตำแหน่ง candidate ใน grid ทุกรอบ (seed คงที่ต่อภาพ/รอบ) เพื่อลดผลของตำแหน่ง
 รวมด้วย Borda count: อันดับที่ i (เริ่ม 0) ได้ top_n - i คะแนน · เสมอกัน -> ถูกเลือกบ่อยกว่า -> อันดับ stage 2
 
+v2: mode = "score" ให้ VLM ให้คะแนน 0–10 ทุกช่อง (ไม่ต้องเลือกอันดับ — ลดผลของตำแหน่ง) รวมด้วยค่าเฉลี่ยข้ามรอบ
+    prompt ที่มีคำว่า "notes" ในข้อความ จะได้ schema ที่มีช่อง notes ก่อนคำตอบ (ให้โมเดลคิดเรื่องขนมก่อนเลือก)
+    ผลรวมทั้งสองโหมดคืน `vote` = ค่า 0–1 ต่อกลุ่ม (ใช้ผสมกับคะแนน stage 2 ใน pipeline ด้วยน้ำหนัก fusion_lambda)
+
 grid เก็บเป็นไฟล์ (runs/grids/<hash>.jpg บน Drive) เพื่อให้ไบต์ภาพเหมือนเดิมทุก session -> cache ของ vlm_client ใช้ได้
 
 ใช้:  python -m src.stage3_rerank --preview bakery_47.jpg --out figures/grid_preview.png [--K 24]
@@ -17,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .prompts import render
+from .prompts import load_prompt, render
 from .vlm_client import CacheMiss, ask
 
 FONT_CANDIDATES = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
@@ -80,11 +84,46 @@ def permute(items: list[str], image_id: str, p: int, seed: int) -> list[str]:
     return [items[i] for i in rng.permutation(len(items))]
 
 
-def stage3_schema(top_n: int) -> dict:
-    return {"type": "object", "properties": {"ranking": {"type": "array", "maxItems": top_n, "items": {
-        "type": "object", "properties": {"box": {"type": "integer"}, "reason": {"type": "string"}},
-        "required": ["box", "reason"], "additionalProperties": False}}},
-        "required": ["ranking"], "additionalProperties": False}
+def stage3_schema(top_n: int, mode: str = "rank", K: int = 24, notes: bool = False) -> dict:
+    props = {"notes": {"type": "string"}} if notes else {}
+    if mode == "score":
+        props["scores"] = {"type": "array", "maxItems": K, "items": {
+            "type": "object", "properties": {"box": {"type": "integer"}, "score": {"type": "number"}},
+            "required": ["box", "score"], "additionalProperties": False}}
+    else:
+        props["ranking"] = {"type": "array", "maxItems": top_n, "items": {
+            "type": "object", "properties": {"box": {"type": "integer"}, "reason": {"type": "string"}},
+            "required": ["box", "reason"], "additionalProperties": False}}
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+def uses_notes(prompt_name: str) -> bool:
+    return '"notes"' in load_prompt(prompt_name)
+
+
+def parse_scores(parsed: dict | None, K: int) -> dict:
+    """คะแนน 0–10 ต่อช่อง (0-based) · ช่องที่ไม่มีคะแนนเติมด้วยค่าเฉลี่ยของช่องที่มี"""
+    items = (parsed or {}).get("scores") if isinstance(parsed, dict) else None
+    if not isinstance(items, list):
+        return {"scores": {}, "n_invalid": 0, "n_dup": 0, "n_missing": K, "ok": False}
+    sc, n_invalid, n_dup = {}, 0, 0
+    for it in items:
+        try:
+            b, v = int(it.get("box")), float(it.get("score"))
+        except (TypeError, ValueError, AttributeError):
+            n_invalid += 1
+            continue
+        if not 1 <= b <= K or v != v:
+            n_invalid += 1
+        elif b - 1 in sc:
+            n_dup += 1
+        else:
+            sc[b - 1] = float(np.clip(v, 0, 10))
+    n_missing = K - len(sc)
+    if sc:
+        fill = float(np.mean(list(sc.values())))
+        sc.update({i: fill for i in range(K) if i not in sc})
+    return {"scores": sc, "n_invalid": n_invalid, "n_dup": n_dup, "n_missing": n_missing, "ok": len(sc) > 0 and n_missing < K / 2}
 
 
 def parse_ranking(parsed: dict | None, K: int, top_n: int) -> dict:
@@ -134,20 +173,25 @@ def build_prompt(prompt_name: str, K: int, top_n: int, dessert: str = "", type_h
 def run_stage3(image_path: str, image_id: str, candidates: list[str], rep_image: dict[str, str], prompt_name: str, model: str,
                top_n: int, permutations: int, seed: int, run_id: str, grid_dir: str | Path, cell: int = 224,
                dessert: str = "", type_hint: str = "", tiebreak: list[str] | None = None, cache_tag: str | None = None,
-               cache_only: bool = False, meta: dict | None = None, config_path: str = "config.yaml") -> dict:
+               cache_only: bool = False, meta: dict | None = None, config_path: str = "config.yaml", mode: str = "rank") -> dict:
+    if mode == "score":
+        return _run_stage3_score(image_path, image_id, candidates, rep_image, prompt_name, model, permutations, seed, run_id,
+                                 grid_dir, cell, dessert, type_hint, tiebreak, cache_tag, cache_only, meta, config_path)
     K = len(candidates)
     prompt = build_prompt(prompt_name, K, top_n, dessert, type_hint)
+    schema = stage3_schema(top_n, "rank", K, uses_notes(prompt_name))
     perms = []
     for p in range(permutations):
         order = permute(candidates, image_id, p, seed)
         gpath = grid_file([rep_image[g] for g in order], grid_dir, cell=cell)
         rec = {"perm": p, "grid": str(gpath), "order": order}
         try:
-            parsed = ask(model=model, images=[image_path, str(gpath)], prompt=prompt, schema=stage3_schema(top_n),
+            parsed = ask(model=model, images=[image_path, str(gpath)], prompt=prompt, schema=schema,
                          run_id=run_id, meta={**(meta or {}), "stage": 3, "perm": p, "order": order},
                          cache_tag=cache_tag, prompt_version=prompt_name, cache_only=cache_only, config_path=config_path)
             pr = parse_ranking(parsed, K, top_n)
             rec.update({"picked": [order[i] for i in pr["idx"]], "positions": [i + 1 for i in pr["idx"]],
+                        "notes": str((parsed or {}).get("notes", "")) if isinstance(parsed, dict) else "",
                         "reasons": pr["reasons"], "n_invalid": pr["n_invalid"], "n_dup": pr["n_dup"],
                         "n_items": pr["n_items"], "ok": pr["ok"], "error": "" if pr["ok"] else "empty_ranking"})
         except CacheMiss:
@@ -162,8 +206,45 @@ def run_stage3(image_path: str, image_id: str, candidates: list[str], rep_image:
     for r in perms:
         for g, why in zip(r["picked"], r["reasons"]):
             reasons.setdefault(g, why)
-    return {"ok": bool(good), "n_ok_perms": len(good), "perms": perms, "order": order, "points": pts,
-            "reasons": {g: reasons.get(g, "") for g in order}}
+    vote = {g: v / (top_n * max(len(good), 1)) for g, v in pts.items()}        # 0–1
+    return {"ok": bool(good), "mode": "rank", "n_ok_perms": len(good), "perms": perms, "order": order, "points": pts,
+            "vote": vote, "reasons": {g: reasons.get(g, "") for g in order}}
+
+
+def _run_stage3_score(image_path, image_id, candidates, rep_image, prompt_name, model, permutations, seed, run_id, grid_dir,
+                      cell, dessert, type_hint, tiebreak, cache_tag, cache_only, meta, config_path) -> dict:
+    K = len(candidates)
+    prompt = build_prompt(prompt_name, K, 0, dessert, type_hint)
+    schema = stage3_schema(0, "score", K, uses_notes(prompt_name))
+    perms, sums, cnt = [], {}, {}
+    for p in range(permutations):
+        order = permute(candidates, image_id, p, seed)
+        gpath = grid_file([rep_image[g] for g in order], grid_dir, cell=cell)
+        rec = {"perm": p, "grid": str(gpath), "order": order}
+        try:
+            parsed = ask(model=model, images=[image_path, str(gpath)], prompt=prompt, schema=schema, run_id=run_id,
+                         meta={**(meta or {}), "stage": 3, "perm": p, "order": order}, cache_tag=cache_tag,
+                         prompt_version=prompt_name, cache_only=cache_only, config_path=config_path)
+            ps = parse_scores(parsed, K)
+            rec.update({"scores": [ps["scores"].get(i) for i in range(K)], "notes": str((parsed or {}).get("notes", "")),
+                        "n_invalid": ps["n_invalid"], "n_dup": ps["n_dup"], "n_missing": ps["n_missing"], "ok": ps["ok"],
+                        "error": "" if ps["ok"] else "too_many_missing_scores"})
+            if ps["ok"]:
+                for i, g in enumerate(order):
+                    sums[g] = sums.get(g, 0.0) + ps["scores"][i]
+                    cnt[g] = cnt.get(g, 0) + 1
+        except CacheMiss:
+            raise
+        except Exception as e:
+            rec.update({"scores": [], "notes": "", "n_invalid": 0, "n_dup": 0, "n_missing": K, "ok": False,
+                        "error": f"{type(e).__name__}: {str(e)[:200]}"})
+        perms.append(rec)
+    vote = {g: sums[g] / cnt[g] / 10.0 for g in sums}                                    # 0–1
+    pos = {g: i for i, g in enumerate(tiebreak or candidates)}
+    order = sorted(vote, key=lambda g: (-vote[g], pos.get(g, len(pos)), g))
+    n_ok = sum(r["ok"] for r in perms)
+    return {"ok": n_ok > 0, "mode": "score", "n_ok_perms": n_ok, "perms": perms, "order": order,
+            "points": {g: round(v * 10, 3) for g, v in vote.items()}, "vote": vote, "reasons": {}}
 
 
 def main(argv=None):

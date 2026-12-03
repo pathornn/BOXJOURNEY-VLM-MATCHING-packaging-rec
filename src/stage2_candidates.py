@@ -11,6 +11,11 @@ sim ถูก z-score ต่อภาพขนมก่อนรวมกับ�
     hard   เก็บเฉพาะกลุ่มของประเภทที่คะแนน >= tau (ไม่มีเลยใช้อันดับ 1) แล้วเติมด้วยประเภทอื่นถ้าไม่ครบ K
     soft   คะแนน = z(sim) + alpha * คะแนนประเภทของกลุ่ม
     quota  แบ่งช่อง K ให้แต่ละประเภทตามสัดส่วนคะแนน โดยทุกประเภทได้อย่างน้อย floor ช่อง (ทนต่อ stage 1 ที่ผิด)
+    score  (v2) คะแนน = z(sim) + alpha * คะแนนประเภท + beta * z(ความนิยม) แล้วเอา K อันดับแรก
+
+ความนิยม (prior, v2): log(1 + จำนวนภาพที่กลุ่มนั้นเป็น positive) แล้ว z-score — นับจากภาพที่มี label
+ยกเว้นภาพที่กำลังประเมิน (dev -> นับจาก 5 fold, fold k -> นับจาก dev + fold อื่น) เหมือนที่ B0 ใช้ train fold
+beta > 0 ใช้ได้กับทุก mode (บวกเข้ากับ z ของความคล้ายก่อนเลือก) · beta = 0 ได้ผลเหมือน v1 ทุกประการ
 size_ok (E4): ฟังก์ชัน group_id -> bool สำหรับกรองขนาด — ยังไม่ใช้ในเฟส 3
 
 ใช้:  python -m src.stage2_candidates --split dev --K 24 --report-recall
@@ -27,7 +32,7 @@ import numpy as np
 import pandas as pd
 
 SIM_MODES = ("rep", "mean", "max")
-FILTER_MODES = ("none", "hard", "soft", "quota")
+FILTER_MODES = ("none", "hard", "soft", "quota", "score")
 
 
 def _norm(x: np.ndarray) -> np.ndarray:
@@ -87,6 +92,25 @@ class CandidateIndex:
         return dict(zip(self.data.box_types, p.tolist()))
 
 
+def popularity_counts(gt: dict[str, dict[str, float]], thr: float, exclude) -> dict[str, int]:
+    """จำนวนภาพที่แต่ละ id เป็น positive (r >= thr) โดยไม่นับภาพใน exclude"""
+    ex, out = set(exclude), {}
+    for img, rel in gt.items():
+        if img in ex:
+            continue
+        for k, r in rel.items():
+            if r >= thr:
+                out[k] = out.get(k, 0) + 1
+    return out
+
+
+def prior_vector(ids: list[str], counts: dict[str, int]) -> np.ndarray:
+    """z-score ของ log(1 + จำนวน) เรียงตาม ids"""
+    v = np.log1p(np.array([counts.get(i, 0) for i in ids], dtype=float))
+    sd = v.std()
+    return (v - v.mean()) / (sd if sd > 0 else 1.0)
+
+
 def _zscore(s: np.ndarray) -> np.ndarray:
     sd = s.std()
     return (s - s.mean()) / (sd if sd > 0 else 1.0)
@@ -117,25 +141,29 @@ def _quota(weights: np.ndarray, K: int, floor: int, avail: np.ndarray) -> np.nda
 
 def select_candidates(index: CandidateIndex, image_id: str, K: int, type_scores: dict[str, float] | None = None,
                       mode: str = "quota", tau: float = 0.5, alpha: float = 4.0, floor: int = 2,
-                      size_ok: Callable[[str], bool] | None = None) -> dict:
-    """คืน {"candidates": [group_id x K], "order": [group_id ทั้งหมด เรียงสำหรับเติมท้ายอันดับ], "z": {group_id: z-sim}, "mode": ...}"""
+                      size_ok: Callable[[str], bool] | None = None, prior: np.ndarray | None = None,
+                      beta: float = 0.0) -> dict:
+    """คืน {"candidates": [group_id x K], "order": [group_id ทั้งหมด], "score": {group_id: คะแนนที่ใช้เรียง (ทุกกลุ่ม)},
+    "z": {group_id: z-sim ของ candidate}, "mode": ...}"""
     if mode not in FILTER_MODES:
         raise ValueError(f"mode ต้องเป็น {FILTER_MODES}")
     gids, gtype = index.gids, index.gtype
-    z = _zscore(index.group_sims(image_id))
+    z_sim = _zscore(index.group_sims(image_id))
+    z = z_sim + (beta * prior if prior is not None and beta else 0.0)
     if type_scores is None:
         mode = "none"
     ok = np.ones(len(gids), dtype=bool) if size_ok is None else np.array([bool(size_ok(g)) for g in gids])
     types = index.data.box_types
     ts = np.array([type_scores[t] for t in gtype]) if type_scores is not None else np.zeros(len(gids))
 
-    if mode in ("none", "soft"):
-        score = z + (alpha * ts if mode == "soft" else 0)
+    if mode in ("none", "soft", "score"):
+        score = z + (alpha * ts if mode in ("soft", "score") else 0)
         order = sorted(range(len(gids)), key=lambda j: (not ok[j], -score[j], gids[j]))
         cands = order[:K]
     elif mode == "hard":
         allowed = {t for t in types if type_scores[t] >= tau} or {max(types, key=lambda t: type_scores[t])}
         inside = np.isin(gtype, list(allowed))
+        score = z + 100.0 * inside
         order = sorted(range(len(gids)), key=lambda j: (not ok[j], not inside[j], -z[j], gids[j]))
         cands = order[:K]
     else:  # quota
@@ -146,10 +174,13 @@ def select_candidates(index: CandidateIndex, image_id: str, K: int, type_scores:
             idx = [j for j in np.argsort(-z) if gtype[j] == t and ok[j]][:k]
             cands += list(idx)
         cands = sorted(cands, key=lambda j: -z[j])
-        rest = sorted((j for j in range(len(gids)) if j not in set(cands)), key=lambda j: (not ok[j], -(z[j] + ts[j]), gids[j]))
+        cset = set(cands)
+        rest = sorted((j for j in range(len(gids)) if j not in cset), key=lambda j: (not ok[j], -(z[j] + ts[j]), gids[j]))
         order = cands + rest
+        score = z + ts + 100.0 * np.isin(np.arange(len(gids)), cands)
     return {"candidates": [gids[j] for j in cands], "order": [gids[j] for j in order],
-            "z": {gids[j]: round(float(z[j]), 4) for j in cands}, "mode": mode}
+            "score": {gids[j]: round(float(score[j]), 4) for j in range(len(gids))},
+            "z": {gids[j]: round(float(z_sim[j]), 4) for j in cands}, "mode": mode}
 
 
 # ---------------------------------------------------------------- recall report
@@ -203,6 +234,7 @@ def main(argv=None):
     ap.add_argument("--tau", type=float, default=None)
     ap.add_argument("--alpha", type=float, default=4.0)
     ap.add_argument("--floor", type=int, default=2)
+    ap.add_argument("--beta", type=float, default=0.0, help="น้ำหนักความนิยม (v2) · นับจากภาพที่ไม่ใช่ dev")
     args = ap.parse_args(argv)
     data = load_eval_data(args.config)
     tau = args.tau if args.tau is not None else float(data.cfg.get("pipeline", {}).get("tau", 0.5))
@@ -221,8 +253,10 @@ def main(argv=None):
             print(f"ไม่มีคะแนน stage 1 ของ {len(missing)} ภาพ -> ใช้ mode none กับภาพเหล่านั้น")
     else:
         raise SystemExit("--types ต้องเป็น siglip | none | run:<ชื่อ>")
-    tab = recall_table(index, imgs, ts, tuple(args.K), mode=args.mode, tau=tau, alpha=args.alpha, floor=args.floor)
-    print(f"dev {len(imgs)} ภาพ · sim={args.sim} · types={args.types} · mode={args.mode} · tau={tau}")
+    prior = prior_vector(index.gids, popularity_counts(data.gt2, data.thr, imgs)) if args.beta else None
+    tab = recall_table(index, imgs, ts, tuple(args.K), mode=args.mode, tau=tau, alpha=args.alpha, floor=args.floor,
+                       prior=prior, beta=args.beta)
+    print(f"dev {len(imgs)} ภาพ · sim={args.sim} · types={args.types} · mode={args.mode} · tau={tau} · beta={args.beta}")
     print(tab.round(3).to_string(index=False))
 
 
