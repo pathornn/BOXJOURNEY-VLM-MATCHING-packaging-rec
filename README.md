@@ -475,26 +475,30 @@ freeze (เซลล์ 3.6): คัดลอก prompt ที่เลือก
 
 **Notebook:** `04_E1_zeroshot.ipynb`
 **Runtime:** T4 สำหรับ 2B/4B, L4/A100 สำหรับ 8B, CPU สำหรับโมเดล API
-**ได้:** ตาราง E1, โมเดลหลัก 2 ตัว (open-weight 1 + API 1)
+**ได้:** ตาราง E1, โมเดลหลัก 2 ตัว (open-weight 1 + API 1) ใน `results/E1_selection.json`
 
-จัดลำดับให้เปิด vLLM ครั้งเดียวต่อโมเดล แล้วรันทุก config ของโมเดลนั้นให้จบก่อนเปลี่ยน:
+ตั้ง `MODEL` แล้วรัน notebook ทีละโมเดล: เปิด vLLM ครั้งเดียว → fold 0 ของ Z1 → Z2 → Z3 (เช็กเวลาจริง) → fold ที่เหลือ
+(Z2 ใช้คำตอบ stage 1 จาก cache ของ Z1) · ถ้า session หลุด รัน Cell 1, 2, เซลล์เปิด backend แล้วเซลล์ที่ค้างซ้ำ (ข้ามภาพที่เสร็จแล้ว)
 
 ```python
-MODEL = "qwen3vl-4b"
-!bash scripts/start_vllm.sh <model-id-ของ-{MODEL}> float16
-
-import glob
+# เทียบเท่าแบบ CLI
 for cfg in sorted(glob.glob(f"configs/E1/*_{MODEL}.yaml")):
     for fold in range(5):
         !python run_experiment.py --config {cfg} --fold {fold} --resume
 ```
 
-ถ้า session หลุด รันเซลล์เริ่มต้น + เปิด vLLM + เซลล์นี้ซ้ำได้เลย `--resume` จะข้ามส่วนที่เสร็จแล้ว
-รัน fold 0 ก่อนแล้วเช็กเวลาและค่าใช้จ่ายจริงเทียบกับที่ประมาณ
+- repeats = 1 ต่อเงื่อนไข (บน dev รันซ้ำ 3 รอบได้ SD = 0.000) · ตรวจซ้ำบน test fold 0 ได้ในเซลล์ "ความคงที่"
+- ภาพที่ล้ม (ok = False) ยังนับในผลรวมโดยใช้ลำดับสำรอง และจดจำนวนไว้ใน `results/<ชื่อ>_config.json` (`n_failed`)
+- เวลาจริงต่อ (โมเดล, เงื่อนไข, fold) อยู่ใน `results/E1_timing.csv`
+
+สรุปผล (CPU ได้, `src/e1_tools.py`): ตารางค่าเฉลี่ย + 95% CI, เปรียบเทียบที่กำหนดไว้ล่วงหน้าต่อโมเดล
+Z2−B0, Z2−B1, Z2−Z1 (stage 3 ช่วยไหม), Z1−Z3 (stage 1 ช่วยไหม) ด้วย Wilcoxon/McNemar/bootstrap + Holm ครอบทั้ง E1
+→ `results/E1_summary.csv`, `E1_compare.csv`, `E1_report.md`, `figures/E1_main.png`
 
 ```python
-# สรุปผล + เทียบกับ B0/B1 (paired bootstrap, Wilcoxon, McNemar, Holm) — รันบน CPU ได้
-!python -m src.summarize --experiment E1 --compare B0 B1
+# หรือสรุปด้วย CLI เดิม (ผลต่าง = ซ้าย - ขวา)
+!python -m src.summarize B0 B1 E1_Z1_qwen3vl-4b E1_Z2_qwen3vl-4b E1_Z3_qwen3vl-4b \
+    --compare E1_Z2_qwen3vl-4b:B0 E1_Z2_qwen3vl-4b:B1 E1_Z2_qwen3vl-4b:E1_Z1_qwen3vl-4b --name E1
 ```
 
 ### เฟส 5 — E2 Few-shot (สัปดาห์ 7–8)
