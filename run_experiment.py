@@ -167,19 +167,25 @@ def run_config(exp, split: str = "dev", fold: int | None = None, overrides: dict
 
 
 def _maybe_evaluate_folds(cfg: dict, data, config: str, verbose: bool) -> None:
-    preds = {}
+    """ประเมินรวมเมื่อทุกภาพของทั้ง 5 fold มีผล (ของค่าตั้งปัจจุบัน)
+    ภาพที่ล้ม (ok = False) ยังนับ — ใช้ลำดับสำรองที่ pipeline สร้างไว้ (เช่น ลำดับ stage 2) และรายงานจำนวนไว้"""
+    from src.pipeline import config_hash
+
+    h = config_hash(cfg)
+    preds, failed = {}, []
     for k in range(data.n_folds):
-        recs = {r["image_id"]: r for r in load_records(cfg["name"], f"fold{k}", 0, config)}
-        if not all(i in recs and recs[i].get("ok") for i in data.fold_images(k)):
+        recs = {r["image_id"]: r for r in load_records(cfg["name"], f"fold{k}", 0, config, cfg_hash=h)}
+        missing = [i for i in data.fold_images(k) if i not in recs]
+        if missing:
             if verbose:
-                print(f"fold {k}: ยังไม่ครบ ({sum(1 for i in data.fold_images(k) if recs.get(i, {}).get('ok'))}/"
-                      f"{len(data.fold_images(k))}) — ประเมินรวมเมื่อครบทุก fold")
+                print(f"fold {k}: ยังไม่ครบ ({len(data.fold_images(k)) - len(missing)}/{len(data.fold_images(k))}) — ประเมินรวมเมื่อครบทุก fold")
             return
         preds.update({i: recs[i]["pred"] for i in data.fold_images(k)})
+        failed += [i for i in data.fold_images(k) if not recs[i].get("ok")]
     per = evaluate(cfg["name"], preds, data)
-    out = save_run(cfg["name"], preds, per, data, cfg)
+    out = save_run(cfg["name"], preds, per, data, {**cfg, "n_failed": len(failed), "failed_images": failed})
     if verbose:
-        print(f"ครบ 5 fold: {len(per)} ภาพ · L2 nDCG@5 {per['L2_ndcg@5'].mean():.3f} -> {out}")
+        print(f"ครบ 5 fold: {len(per)} ภาพ (ล้ม {len(failed)} ภาพ ใช้ลำดับสำรอง) · L2 nDCG@5 {per['L2_ndcg@5'].mean():.3f} -> {out}")
 
 
 def main(argv=None):
