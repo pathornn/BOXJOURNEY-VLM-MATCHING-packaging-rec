@@ -39,11 +39,16 @@ models:
     checkpoint: "google/siglip-so400m-patch14-384"
 
 pipeline:
-  tau: 0.5           # เกณฑ์ประเภทใน stage 1 (ตั้งจาก dev)
-  K: 24              # จำนวน candidate ใน stage 2
+  tau: 0.7           # เกณฑ์ประเภทใน stage 1 (ตั้งจาก dev)
+  K: 16              # จำนวน candidate ใน stage 2
   top_n: 10          # จำนวนอันดับที่ให้ VLM ตอบใน stage 3
   permutations: 3    # จำนวนรอบที่สลับลำดับ grid
   repeats: 3         # รันซ้ำต่อเงื่อนไขเพื่อวัดความแปรปรวน
+  # >>> frozen (03_pipeline_dev) — อย่าแก้ด้วยมือ
+  stage1: {enabled: true, prompt: stage1_v1}
+  stage2: {sim: rep, mode: score, alpha: 8.0, floor: 2, beta: 2.0}
+  stage3: {enabled: true, prompt: stage3_v1, mode: rank, fusion_lambda: 1.0, cell: 224}
+  # <<< frozen
 
 prompt_version: v1
 

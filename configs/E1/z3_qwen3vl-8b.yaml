@@ -1,0 +1,5 @@
+# สร้างโดย src.dev_tools.freeze — ค่าอื่นมาจาก pipeline ใน config.yaml (frozen)
+name: E1_Z3_qwen3vl-8b
+model: qwen3vl-8b
+stage1: false
+stage3: {enabled: true}

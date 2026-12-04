@@ -1,0 +1,5 @@
+# สร้างโดย src.dev_tools.freeze — ค่าอื่นมาจาก pipeline ใน config.yaml (frozen)
+name: E1_Z2_api-main
+model: api-main
+stage1: true
+stage3: {enabled: true}
