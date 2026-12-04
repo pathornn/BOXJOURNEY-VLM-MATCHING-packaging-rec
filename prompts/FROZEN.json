@@ -1,0 +1,10 @@
+{
+  "stage1_v1": "3ae08ed0e8fa7ba15ccfd6f3eec3c8a11f1a2bdcad56669d19d0a134d149676e",
+  "stage3_v1": "f631967ce02f26b4c9cdb7b2f4a7023286fe7d7187949c08f09b89aec7c471ed",
+  "box_types": "cdc7d0c27ff6ce7b9ad99181b2b5e15de3f4651b93df477532df39f73fe5026f",
+  "_from": {
+    "stage1_v1": "stage1_v0b",
+    "stage3_v1": "stage3_v0c"
+  },
+  "_frozen_at": "2026-12-04T07:12:29"
+}
