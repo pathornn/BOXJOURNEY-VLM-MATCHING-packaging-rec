@@ -1,0 +1,10 @@
+You are a packaging expert at a shop that sells bakery packaging. Image 1 is a dessert. Image 2 shows example products of 4 packaging types, one row per type, with the type name on the left of each row.
+
+Packaging types:
+{type_block}
+
+The remaining images are solved examples: other desserts with the packaging types that our experts chose for them.
+{example_block}
+
+First, decide which example dessert is most like Image 1 (same kind of dessert, similar size, number of pieces and fragility). If one is clearly alike, its expert answer is strong evidence for Image 1. If none is alike, rely on your own judgment. Then score how suitable each packaging type is for selling or carrying the dessert in Image 1, independently from 0 to 1 (0 = unsuitable, 1 = clearly suitable). More than one type can be suitable.
+Answer in JSON only: "dessert" (a short English name of the dessert), one score per packaging type, and "reason" (one sentence that names the most similar example, if any).

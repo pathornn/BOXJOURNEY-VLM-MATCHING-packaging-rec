@@ -10,6 +10,8 @@
     tau: 0.5
 
 E1: Z1 = stage1 + stage2 (stage3.enabled: false) · Z2 = เต็ม · Z3 = stage1.enabled: false (candidate จาก SigLIP อย่างเดียว)
+E2: Z1 + few_shot: {k, selection: retrieval|random} (prompt ต้องมี {example_block}) · B_knn = stage1: {source: knn}
+    ดู src/fewshot.py — ตัวอย่างมาจากภาพที่ไม่ได้กำลังประเมินเท่านั้น (ต้อง set_exclude ก่อน)
 
 v2 (03_pipeline_v2):
     stage2: {mode: score, alpha: 4, beta: 2}   คะแนน = z(sim) + alpha*คะแนนประเภท + beta*z(ความนิยม)
@@ -34,7 +36,9 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from .stage1_type import l1_from_scores, make_exemplar_sheet, run_stage1, uses_exemplars
+from .fewshot import SELECTIONS, example_block, fs_settings, get_pool, uses_examples
+from .prompts import load_prompt
+from .stage1_type import first_example_index, l1_from_scores, make_exemplar_sheet, run_stage1, uses_exemplars
 from .stage2_candidates import CandidateIndex, popularity_counts, prior_vector, select_candidates
 from .stage3_rerank import run_stage3
 
@@ -89,8 +93,7 @@ def resolve_config(exp: dict | str | Path, base_cfg: dict, overrides: dict | Non
     cfg = _deep_update(cfg, exp)
     for k, v in (overrides or {}).items():
         set_dotted(cfg, k, v)
-    if cfg.get("few_shot"):
-        raise NotImplementedError("few-shot (E2) ยังไม่ได้ทำในเฟส 3 — จะเพิ่มใน 05_E2_fewshot")
+    _check_few_shot(cfg)
     if any((cfg.get("segmentation") or {}).values()):
         raise NotImplementedError("segmentation (E3) ยังไม่ได้ทำในเฟส 3 — จะเพิ่มใน 06_E3_segmentation")
     if cfg.get("size", "none") not in ("none", None):
@@ -98,6 +101,25 @@ def resolve_config(exp: dict | str | Path, base_cfg: dict, overrides: dict | Non
     if not cfg["stage1"]["enabled"] and cfg["stage2"]["mode"] != "none":
         cfg["stage2"]["mode"] = "none"
     return cfg
+
+
+def _check_few_shot(cfg: dict) -> None:
+    """E2: เติมค่าเริ่มต้นของ few_shot และตรวจว่าใช้คู่กับ prompt / stage 1 ได้ (ไม่แตะ config ที่ไม่มี few_shot)"""
+    fs = fs_settings(cfg)
+    knn = cfg["stage1"].get("source", "vlm") == "knn"
+    if knn and not fs:
+        raise ValueError("stage1.source: knn ต้องมี few_shot: {k: ...}")
+    if not fs:
+        return
+    cfg["few_shot"] = fs
+    if not cfg["stage1"]["enabled"]:
+        raise ValueError("few_shot ใช้กับ stage 1 — ต้องเปิด stage1")
+    if int(fs["k"]) < 1 or fs["selection"] not in SELECTIONS:
+        raise ValueError(f"few_shot ผิด: {fs} (k >= 1, selection ใน {SELECTIONS})")
+    if knn and fs["selection"] != "retrieval":
+        raise ValueError("B_knn ใช้ selection: retrieval เท่านั้น")
+    if not knn and not uses_examples(load_prompt(cfg["stage1"]["prompt"])):
+        raise ValueError(f"few_shot ต้องใช้ prompt ที่มีช่อง {{example_block}} — {cfg['stage1']['prompt']} ไม่มี")
 
 
 def config_hash(cfg: dict) -> str:
@@ -108,7 +130,7 @@ def config_hash(cfg: dict) -> str:
 
 def prompts_used(cfg: dict) -> list[str]:
     out = []
-    if cfg["stage1"]["enabled"]:
+    if cfg["stage1"]["enabled"] and cfg["stage1"].get("source", "vlm") != "knn":
         out.append(cfg["stage1"]["prompt"])
     if cfg["stage3"]["enabled"]:
         out.append(cfg["stage3"]["prompt"])
@@ -123,7 +145,10 @@ class Pipeline:
         runs = Path(data.cfg.get("paths", {}).get("runs", "runs"))
         self.grid_dir = runs / "grids"
         self.exemplar = None
-        if cfg["stage1"]["enabled"] and uses_exemplars(cfg["stage1"]["prompt"]):
+        self.fs = fs_settings(cfg)
+        self.knn = cfg["stage1"]["enabled"] and cfg["stage1"].get("source", "vlm") == "knn"
+        self.pool = get_pool(data, self.fs) if self.fs else None
+        if cfg["stage1"]["enabled"] and not self.knn and uses_exemplars(cfg["stage1"]["prompt"]):
             self.exemplar = str(make_exemplar_sheet(data, data.paths["processed"] / "pipeline" / "stage1_exemplars.jpg"))
         self.run_id = cfg["name"]
         self.cfg_hash = config_hash(cfg)
@@ -155,10 +180,20 @@ class Pipeline:
 
         # ---- stage 1
         s1 = None
-        if c["stage1"]["enabled"]:
+        if self.knn:                             # B_knn: ป้ายของภาพข้างเคียงแทนคะแนน VLM (ไม่เรียก VLM)
+            sc, nb = self.pool.knn_scores(image_id, int(self.fs["k"]), self.excluded)
+            s1 = {"ok": True, "error": "", "scores": sc, "dessert": "", "reason": "knn", "examples": nb}
+            rec["few_shot"] = nb
+        elif c["stage1"]["enabled"]:
+            ex = ex_paths = block = None
+            if self.fs:
+                ex = self.pool.select(image_id, int(self.fs["k"]), self.fs["selection"], self.excluded, self.seed)
+                ex_paths = [self.pool.thumb(x) for x in ex]
+                block = example_block(self.pool, ex, first_example_index(c["stage1"]["prompt"]))
+                rec["few_shot"] = ex
             s1 = run_stage1(self.image_path(image_id), c["stage1"]["prompt"], c["model"], d.box_types, self.run_id,
                             exemplar_path=self.exemplar, meta=meta, cache_tag=tag, cache_only=cache_only,
-                            config_path=self.config_path)
+                            config_path=self.config_path, examples=ex_paths, example_block=block)
             if not s1["ok"]:
                 rec["errors"].append(f"stage1: {s1['error']}")
         rec["stage1"] = s1 or {}

@@ -70,8 +70,15 @@ def _draw_sheet(data, out_path, n_per_type, cell, fit_into, load_font):
     return out_path
 
 
-def build_prompt(prompt_name: str, box_types: list[str]) -> str:
-    return render(prompt_name, type_block=type_block(box_types))
+def build_prompt(prompt_name: str, box_types: list[str], example_block: str | None = None) -> str:
+    if example_block is None:
+        return render(prompt_name, type_block=type_block(box_types))
+    return render(prompt_name, type_block=type_block(box_types), example_block=example_block)
+
+
+def first_example_index(prompt_name: str) -> int:
+    """ภาพตัวอย่าง few-shot เริ่มที่ Image 3 ถ้ามีแผ่นตัวอย่างกล่อง (Image 2) ไม่งั้น Image 2"""
+    return 3 if uses_exemplars(prompt_name) else 2
 
 
 def parse_scores(parsed: dict | None, box_types: list[str]) -> tuple[dict[str, float] | None, int]:
@@ -93,13 +100,21 @@ def parse_scores(parsed: dict | None, box_types: list[str]) -> tuple[dict[str, f
 
 def run_stage1(image_path: str, prompt_name: str, model: str, box_types: list[str], run_id: str,
                exemplar_path: str | None = None, meta: dict | None = None, cache_tag: str | None = None,
-               cache_only: bool = False, config_path: str = "config.yaml") -> dict:
-    prompt = build_prompt(prompt_name, box_types)
+               cache_only: bool = False, config_path: str = "config.yaml",
+               examples: list[str] | None = None, example_block: str | None = None) -> dict:
+    """examples = path ของภาพตัวอย่าง few-shot (ต่อท้ายหลังแผ่นตัวอย่างกล่อง) · example_block = ข้อความป้ายของแต่ละภาพ"""
+    from .fewshot import uses_examples
+
+    wants = uses_examples(load_prompt(prompt_name))
+    if wants != bool(examples):
+        raise ValueError(f"{prompt_name}: prompt {'ต้องการ' if wants else 'ไม่รองรับ'}ภาพตัวอย่าง few-shot แต่ได้ {len(examples or [])} ภาพ")
+    prompt = build_prompt(prompt_name, box_types, example_block if wants else None)
     images = [image_path]
     if uses_exemplars(prompt_name):
         if not exemplar_path:
             raise ValueError(f"{prompt_name} อ้างถึง Image 2 แต่ไม่มีแผ่นตัวอย่าง (exemplar_path)")
         images.append(str(exemplar_path))
+    images += [str(x) for x in (examples or [])]
     try:
         parsed = ask(model=model, images=images, prompt=prompt, schema=stage1_schema(box_types), run_id=run_id,
                      meta={**(meta or {}), "stage": 1}, cache_tag=cache_tag, prompt_version=prompt_name,
