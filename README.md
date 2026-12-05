@@ -503,20 +503,21 @@ Z2−B0, Z2−B1, Z2−Z1 (stage 3 ช่วยไหม), Z1−Z3 (stage 1 ช�
 
 ### เฟส 5 — E2 Few-shot (สัปดาห์ 7–8)
 
-**Notebook:** `05_E2_fewshot.ipynb` · **Runtime:** ตามโมเดลหลักที่เลือกจาก E1
-**ได้:** ตาราง E2, ค่าตั้ง few-shot ที่ดีที่สุด
+**Notebook:** `05_E2_fewshot.ipynb` · **Runtime:** L4 (qwen3vl-2b, qwen3vl-4b) · CPU (api-main)
+**ได้:** ตาราง E2, ค่าตั้ง few-shot ที่ดีที่สุด (`results/E2_selection.json`)
+
+จาก E1: ตัด stage 3 ออก (ไม่ช่วยและช้าลง 4–9 เท่า) ไปป์ไลน์หลักจึงเป็น Z1 และ few-shot ใส่ที่ stage 1 · ตัวเทียบ = `E1_Z1_<โมเดล>`
 
 ```python
-# k = 1, 3, 5 × random / retrieval × 2 โมเดล × 5 fold
+# dev: เลือก prompt few-shot (stage1_fs_v0a / v0b) แล้ว freeze เป็น stage1_fs_v1 + เขียน configs/E2
+# test: k = 1, 3, 5 × retrieval / random × 3 โมเดล + B_knn (ป้ายของภาพข้างเคียง ไม่เรียก VLM)
 for cfg in sorted(glob.glob(f"configs/E2/*_{MODEL}.yaml")):
     for fold in range(5):
         !python run_experiment.py --config {cfg} --fold {fold} --resume
-
-!python -m src.summarize --experiment E2 --compare E1_Z2
 ```
 
-few-shot เพิ่มจำนวนภาพต่อ call ให้ตั้ง `--limit-mm-per-prompt` ใน `start_vllm.sh` ให้พอกับ k = 5
-ตัวอย่าง few-shot ต้องมาจาก train fold ของรอบนั้นเท่านั้น `pipeline.py` ต้องตรวจเรื่องนี้ทุกครั้ง
+ตัวอย่าง few-shot มาจากภาพที่ไม่ได้กำลังประเมินเท่านั้น (fold k → dev + fold อื่น) และไม่ใช้ภาพเกือบซ้ำ (SigLIP ≥ 0.95)
+`src/fewshot.py` ตรวจทุก call · k = 5 ใช้ 7 ภาพต่อ call (`--limit-mm-per-prompt {"image": 8}`)
 
 ### เฟส 6 — E3 Segmentation (สัปดาห์ 9–10)
 

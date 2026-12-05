@@ -115,8 +115,10 @@ def test_resolve_config_layers():
     cfg = resolve_config({"name": "x", "stage1": False, "stage3": {"permutations": 1}}, base, {"stage2.K": "32"})
     assert cfg["tau"] == 0.4 and cfg["stage2"]["K"] == 32 and cfg["stage3"]["permutations"] == 1
     assert cfg["stage1"]["enabled"] is False and cfg["stage2"]["mode"] == "none"      # ไม่มี stage 1 -> ไม่กรองประเภท
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(ValueError):                                                     # few-shot ต้องใช้ prompt ที่มี {example_block}
         resolve_config({"few_shot": {"k": 3}}, base)
+    with pytest.raises(NotImplementedError):
+        resolve_config({"size": "S2"}, base)
     d = {}
     set_dotted(d, "a.b", "0.5")
     assert d == {"a": {"b": 0.5}}
