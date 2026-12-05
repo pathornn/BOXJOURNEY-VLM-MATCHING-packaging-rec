@@ -53,3 +53,10 @@ dev 30 ภาพ · ไม่ได้ดูผลบน test · ความน
 | v2 Z3 (no stage 1) | 30 | 0.167 | 0.362 | 0.345 | 0.448 | 0.366 |
 
 JSON ผิดรูปแบบ 0.0% · ความคงที่ {'jaccard@5': 0.9851851851851853, 'same_top1': 1.0, 'sd_L2_ndcg@5': 0.0}
+
+## 2026-12-05 12:27 · E2 few-shot · freeze stage1_fs_v1 = stage1_fs_v0a
+
+- ตัด stage 3 ออกจากไปป์ไลน์หลักตั้งแต่ E2: ผล E1 บน test (คำถามที่ตั้งไว้ล่วงหน้า Z2 − Z1) ไม่ช่วยทุกโมเดล (−0.006 ถึง −0.015 L2 nDCG@5) และช้าลง 4–9 เท่า · ตัวเทียบของ E2 = E1_Z1
+- เก็บโมเดล qwen3vl-2b, qwen3vl-4b, api-main · ค่าอื่นล็อกเหมือน E1 (τ, α, β, K)
+- dev (qwen3vl-2b): zero-shot 0.337, B_knn k3 0.553, stage1_fs_v0a retrieval 0.459, stage1_fs_v0a random 0.322, stage1_fs_v0b retrieval 0.364, stage1_fs_v0b random 0.343
+- กติกาเลือก: JSON ผิด ≤ 2% · ค่าเฉลี่ย retrieval + random สูงสุด · ต่าง < 0.01 ใช้ v0a
