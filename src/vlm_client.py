@@ -162,6 +162,12 @@ def ask(
     }
     if m_cfg["backend"] == "vllm":
         req_kwargs["seed"] = seed
+    # จำกัดความยาวคำตอบ: โมเดลเล็กบางครั้งวนพิมพ์ JSON ไม่จบ (เคยเจอ 2B generate ~10,000 token จน timeout 180 วินาที)
+    # คำตอบปกติ ~200–600 token จึงไม่กระทบผลของคำตอบปกติ · ไม่อยู่ใน cache key (cache เดิมใช้ต่อได้)
+    # โมเดล API ตั้งเองได้ใน config (models.<ชื่อ>.max_tokens) — ไม่ตั้ง = ไม่จำกัด (โมเดลที่ "คิดก่อนตอบ" อาจนับ token คิดด้วย)
+    max_tokens = m_cfg.get("max_tokens", 1536 if m_cfg["backend"] == "vllm" else None)
+    if max_tokens:
+        req_kwargs["max_tokens"] = int(max_tokens)
 
     if schema is not None:
         req_kwargs["response_format"] = {
