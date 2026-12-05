@@ -4,7 +4,6 @@ torchvision
 transformers
 accelerate
 open_clip_torch
-ultralytics
 
 # API & Local VLM Client (สำหรับ src/vlm_client.py)
 openai

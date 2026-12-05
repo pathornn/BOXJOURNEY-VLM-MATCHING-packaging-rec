@@ -58,7 +58,8 @@ def test_seg_kind_cfg_merges_and_validates():
     k = seg_kind_cfg({"segmentation": {"box": {"method": "sam3"}, "sam3": {"threshold": 0.4}}}, "box")
     assert k["method"] == "sam3" and k["model"]["threshold"] == 0.4 and k["model"]["prompts"] == ["box", "paper bag"]
     assert k["fill_holes"] is True and k["fallback"]["min_area"] == 0.02
-    assert seg_kind_cfg({}, "dessert")["method"] == "yolo_foodseg103"
+    d = seg_kind_cfg({}, "dessert")
+    assert d["method"] == "sam3" and d["model"]["prompts"] == ["dessert", "food"]
     with pytest.raises(ValueError):
         seg_kind_cfg({}, "dessert", "grabcut")
     with pytest.raises(ValueError):
@@ -144,8 +145,10 @@ def test_resolve_config_segmentation(tmp_path):
         resolve_config({"segmentation": {"dessert": True, "dessert_method": "grabcut"}}, b)
     with pytest.raises(ValueError):
         resolve_config({"segmentation": {"dessert": True, "crop": True}}, b)
-    both = resolve_config({"segmentation": {"dessert": True, "box": True, "box_method": "yolo_foodseg103"}}, b)
-    assert both["segmentation"]["box_method"] == "yolo_foodseg103" and emb_variants(both) == ("seg-sam3", "seg-yolo_foodseg103")
+    both = resolve_config({"segmentation": {"dessert": True, "box": True}}, b)
+    assert both["segmentation"]["box_method"] == "sam3" and emb_variants(both) == ("seg-sam3", "seg-sam3")
+    with pytest.raises(ValueError):                                          # ไม่ใช้ YOLO/FoodSeg103 แล้ว
+        resolve_config({"segmentation": {"dessert": True, "dessert_method": "yolo_foodseg103"}}, b)
 
 
 def test_emb_files_names():

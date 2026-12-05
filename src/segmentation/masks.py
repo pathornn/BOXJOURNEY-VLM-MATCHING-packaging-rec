@@ -1,6 +1,7 @@
 """ทำความสะอาด mask, วางวัตถุบนพื้นขาว และกติกา fallback — ฟังก์ชันล้วน ไม่ใช้ GPU (ทดสอบได้ใน pytest)
 
 กติกาที่กำหนดไว้ก่อนดูผล (แก้ได้ใน config.yaml หัวข้อ segmentation ก่อน freeze เท่านั้น):
+  - ตัวตัดภาพ = SAM 3 (โมเดลสำเร็จรูป ไม่ต้องเทรน) ตัดตามข้อความ ทั้งภาพขนมและภาพกล่อง
   - mask = union ของทุก instance ที่ผ่านเกณฑ์ความมั่นใจ (ขนมหลายชิ้น / กล่องหลายใบ อยู่ครบ)
   - ตัดชิ้นเล็กกว่า min_component ของพื้นที่ภาพทิ้ง · เติมรูใน mask เฉพาะที่ตั้ง fill_holes (กล่อง: หน้าต่างกล่องเป็นส่วนของกล่อง)
   - fallback: ไม่พบวัตถุ หรือพื้นที่ < min_area -> ใช้ภาพดิบ (status = fallback_*) และนับจำนวนรายงาน
@@ -16,16 +17,13 @@ SEG_DEFAULTS: dict = {
     "dir": "segmentation",                       # ใต้ data/processed/
     "composite": {"bg": [255, 255, 255], "crop": False, "margin": 0.06, "feather": 1.0},
     "fallback": {"min_area": 0.02},
-    "dessert": {"method": "yolo_foodseg103", "min_component": 0.01, "fill_holes": False},
+    "dessert": {"method": "sam3", "min_component": 0.01, "fill_holes": False},
     "box": {"method": "sam3", "min_component": 0.005, "fill_holes": True},
-    "yolo_foodseg103": {"weights": "weights/yolo_foodseg103/train/weights/best.pt", "conf": 0.25, "imgsz": 640},
     "sam3": {"checkpoint": "facebook/sam3", "threshold": 0.5, "mask_threshold": 0.5,
              "prompts": {"dessert": ["dessert", "food"], "box": ["box", "paper bag"]}},
-    "yolo_train": {"model": "yolov8x-seg.pt", "epochs": 50, "imgsz": 640, "batch": 8, "patience": 15,
-                   "single_cls": False, "workers": 4},
 }
 KINDS = ("dessert", "box")
-METHODS = ("yolo_foodseg103", "sam3")
+METHODS = ("sam3",)                      # เพิ่มวิธีอื่นได้: เขียนคลาสใน backends.py แล้วเพิ่มชื่อที่นี่
 
 
 def _merge(base: dict, upd: dict | None) -> dict:

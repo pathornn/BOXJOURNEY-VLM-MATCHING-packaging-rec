@@ -65,7 +65,7 @@
 | B1 SigLIP (สกัด embedding) | GPU T4 พอ |
 | VLM open-weight 2B / 4B | GPU T4 (16 GB) |
 | VLM open-weight 8B | GPU L4 (24 GB) หรือ A100 (ต้องใช้ Colab Pro / compute units) หรือรุ่น quantized บน T4 |
-| เทรน YOLOv8x-seg (FoodSeg103) | GPU L4 / A100 (T4 ได้แต่ช้า) |
+| ตัดพื้นหลังด้วย SAM 3 (E3) | GPU L4 |
 
 T4 ไม่รองรับ bf16 ถ้าต้องรันบน T4 ให้ใช้ `dtype: float16` ใน config
 
@@ -76,7 +76,7 @@ Colab ตัด session เมื่อไม่มีการใช้งา�
 - `runs/` และ cache ของ `vlm_client` อยู่บน Drive ทุก call ที่เสร็จแล้วจึงไม่หาย
 - `run_experiment.py --resume` ข้ามภาพที่มีผลใน `runs/` แล้ว รันเฉพาะส่วนที่ขาด
 - รันทีละ fold แทนการวนทุก fold ในเซลล์เดียว ถ้าหลุดจะเสียแค่ fold นั้น
-- เทรน YOLO ด้วย `resume=True` และเซฟ checkpoint ลง Drive
+- การตัดภาพ (E3) บันทึกทีละภาพบน Drive — รันซ้ำแล้วทำต่อจากภาพที่ค้าง
 
 ---
 
@@ -109,7 +109,7 @@ boxjourney-vlm-matching/
 │   ├── vlm_client.py        # ask(model, images, prompt, schema) + log + cache
 │   ├── data/                # สคริปต์เฟส 1
 │   ├── baselines/           # B0, B1
-│   ├── segmentation/        # YOLOv8 (ขนม), SAM 3 (กล่อง)
+│   ├── segmentation/        # SAM 3 ตัดพื้นหลังภาพขนมและภาพกล่อง (E3)
 │   ├── stage1_type.py
 │   ├── stage2_candidates.py
 │   ├── stage3_rerank.py
@@ -135,7 +135,7 @@ vlm_matching/
 ├── runs/                    # log ดิบของทุก call (JSONL) + cache
 ├── results/
 ├── figures/
-├── weights/                 # yolov8x-seg-foodseg103 ที่เทรนเอง, checkpoint
+├── weights/                 # (สำรอง) น้ำหนักโมเดลที่เทรนเอง — E3 ไม่ใช้
 └── hf_cache/                # (ทางเลือก) เก็บน้ำหนัก VLM ที่ดาวน์โหลด ไม่ต้องโหลดใหม่ทุก session
 ```
 
@@ -521,7 +521,7 @@ for cfg in sorted(glob.glob(f"configs/E2/*_{MODEL}.yaml")):
 
 ### เฟส 6 — E3 Segmentation (สัปดาห์ 9–10)
 
-**Notebook:** `06_E3_segmentation.ipynb` · **Runtime:** L4/A100 (ตัดภาพ, เทรน YOLO) · **L4** (VLM แบบเดียวกับ E2) · CPU (สรุปผล)
+**Notebook:** `06_E3_segmentation.ipynb` · **Runtime:** L4 (ตัดภาพด้วย SAM 3) · **L4** (VLM แบบเดียวกับ E2) · CPU (สรุปผล)
 **ได้:** ตาราง E3 แบบ 2 × 2, main effect / interaction, การแยกที่มา, `results/E3_selection.json`
 
 ตั้งแต่ E3 **ไม่ใช้ Gemini (`api-main`) แล้ว** — ใช้ VLM open-weight เท่านั้น (`api-main` อยู่ใน config แบบ `retired: true` ไว้ตรวจ E1 จาก cache)
@@ -529,15 +529,13 @@ for cfg in sorted(glob.glob(f"configs/E2/*_{MODEL}.yaml")):
 
 | ไฟล์ | หน้าที่ |
 |---|---|
-| `src/segmentation/` | `run.py` ตัดภาพทั้งชุด (resume ได้) · `backends.py` YOLOv8-seg / SAM 3 · `foodseg103.py` เตรียมข้อมูล + เทรน + IoU · `embed.py` SigLIP ของภาพตัด · `review.py` ตรวจด้วยตา · `store.py` manifest |
+| `src/segmentation/` | `run.py` ตัดภาพทั้งชุด (resume ได้) · `backends.py` SAM 3 · `embed.py` SigLIP ของภาพตัด · `review.py` ตรวจด้วยตา · `store.py` manifest |
 | `src/e3_tools.py` | เขียน `configs/E3`, สถานะ, factorial (main effect + interaction + Holm), แยกที่มา 4 × 4, เลือกค่าตั้ง E4 |
 | `src/vllm_server.py` | เปิด vLLM จากค่าใน `config.yaml` — เพิ่ม VLM open-weight ตัวใหม่ได้โดยไม่แก้โค้ด |
-| `config.yaml → segmentation` | วิธีตัด (ขนม `yolo_foodseg103` / `sam3`, กล่อง `sam3`), prompt, เกณฑ์ fallback, ค่าเทรน YOLO |
+| `config.yaml → segmentation` | SAM 3: prompt ของขนม/กล่อง, threshold, เกณฑ์ fallback |
 
 ```python
-# PART = "seg"  : เทรน YOLOv8x-seg บน FoodSeg103 (resume ได้) -> ตัดภาพขนม + กล่องทั้งหมด -> ตรวจ -> freeze -> SigLIP ของภาพตัด
-!python -m src.segmentation.foodseg103 prepare --dest /content/foodseg103
-!python -m src.segmentation.foodseg103 train --data /content/foodseg103/data.yaml      # หรือ --resume
+# PART = "seg"  : ตัดภาพขนม + กล่องทั้งหมดด้วย SAM 3 -> ตรวจ -> freeze -> SigLIP ของภาพตัด (ต้องมี HF_TOKEN + สิทธิ์ facebook/sam3)
 !python -m src.segmentation.run --kind dessert
 !python -m src.segmentation.run --kind box
 # PART = "vlm"  : configs/E3/<ฐาน>_<R|D|B|DB>_<โมเดล>.yaml
@@ -545,6 +543,9 @@ for cfg in sorted(glob.glob(f"configs/E3/*_{MODEL}.yaml")):
     for fold in range(5):
         !python run_experiment.py --config {cfg} --fold {fold} --resume
 ```
+
+ตัดพื้นหลังด้วย **SAM 3** (โมเดลสำเร็จรูป ไม่ต้องเทรน) ทั้งภาพขนม (prompt "dessert", "food") และภาพกล่อง ("box", "paper bag")
+ไม่ใช้ YOLOv8 + FoodSeg103 ตามเล่มต้นแบบ เพราะต้องเทรนหลายชั่วโมง และ FoodSeg103 ไม่ครอบคลุมขนมหลายชนิดในชุดข้อมูลนี้
 
 ภาพที่ตัดเก็บที่ `data/processed/segmentation/<dessert|box>/<วิธี>/` (manifest + ภาพ + mask) · sha ของ manifest อยู่ใน config hash ของทุก run
 ภาพที่ไม่พบวัตถุ / พื้นที่ < 2% ใช้ภาพดิบ · การเลือกตัวอย่าง few-shot ยังใช้ embedding ภาพดิบ (ตัวอย่างชุดเดิม เปลี่ยนแค่ภาพ)
