@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -24,11 +25,23 @@ import numpy as np
 from .prompts import load_prompt, render
 from .vlm_client import CacheMiss, ask
 
+# Pillow/FreeType ไม่ปลอดภัยเมื่อหลาย thread โหลดฟอนต์/วาดพร้อมกัน (kernel ตายเงียบๆ ตอนเริ่ม stage 3 ที่ workers > 1)
+# -> สร้าง grid ทีละอัน (ใช้เวลาเสี้ยววินาที) ส่วนการเรียก VLM ยังทำพร้อมกันได้
+_DRAW_LOCK = threading.RLock()
+_FONTS: dict = {}
+
 FONT_CANDIDATES = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
                    "DejaVuSans-Bold.ttf", "arialbd.ttf"]
 
 
 def load_font(size: int):
+    with _DRAW_LOCK:
+        if size not in _FONTS:
+            _FONTS[size] = _load_font(size)
+        return _FONTS[size]
+
+
+def _load_font(size: int):
     from PIL import ImageFont
 
     for f in FONT_CANDIDATES:
@@ -47,6 +60,13 @@ def fit_into(canvas, im, x: int, y: int, cell: int, pad: int = 4) -> None:
 
 def make_grid(paths: list[str], cols: int = 6, cell: int = 224, captions: list[str] | None = None):
     """grid ภาพ มีหมายเลข 1..N ในกล่องดำมุมซ้ายบน (captions: ข้อความใต้ภาพ สำหรับ E4 ภายหลัง)"""
+    from PIL import Image, ImageDraw
+
+    with _DRAW_LOCK:
+        return _make_grid(paths, cols, cell, captions)
+
+
+def _make_grid(paths: list[str], cols: int, cell: int, captions: list[str] | None):
     from PIL import Image, ImageDraw
 
     rows = int(np.ceil(len(paths) / cols))
@@ -71,9 +91,12 @@ def grid_file(paths: list[str], grid_dir: str | Path, cols: int = 6, cell: int =
     """สร้าง grid ครั้งเดียวแล้วใช้ไฟล์เดิม (ชื่อไฟล์ = hash ของรายการภาพ + ค่าตั้ง)"""
     key = hashlib.sha256(("|".join(paths) + f"|{cols}|{cell}|" + "|".join(captions or [])).encode()).hexdigest()[:20]
     out = Path(grid_dir) / f"{key}.jpg"
-    if not out.exists():
-        out.parent.mkdir(parents=True, exist_ok=True)
-        make_grid(paths, cols, cell, captions).save(out, quality=90)
+    with _DRAW_LOCK:
+        if not out.exists():
+            out.parent.mkdir(parents=True, exist_ok=True)
+            tmp = out.with_suffix(".tmp.jpg")
+            make_grid(paths, cols, cell, captions).save(tmp, quality=90)
+            tmp.replace(out)                 # เขียนเสร็จค่อยเปลี่ยนชื่อ กันอีก thread/session อ่านไฟล์ครึ่งๆ
     return out
 
 

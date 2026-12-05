@@ -42,11 +42,17 @@ def exemplar_groups(data, n_per_type: int = 3) -> dict[str, list[str]]:
 def make_exemplar_sheet(data, out_path: str | Path, n_per_type: int = 3, cell: int = 200, overwrite: bool = False) -> Path:
     from PIL import Image, ImageDraw
 
-    from .stage3_rerank import load_font, fit_into
+    from .stage3_rerank import _DRAW_LOCK, fit_into, load_font
 
     out_path = Path(out_path)
-    if out_path.exists() and not overwrite:
-        return out_path
+    with _DRAW_LOCK:
+        if out_path.exists() and not overwrite:
+            return out_path
+        return _draw_sheet(data, out_path, n_per_type, cell, fit_into, load_font)
+
+
+def _draw_sheet(data, out_path, n_per_type, cell, fit_into, load_font):
+    from PIL import Image, ImageDraw
     rep = dict(zip(data.groups.group_id, data.groups.rep_image))
     groups = exemplar_groups(data, n_per_type)
     label_w = 230

@@ -238,3 +238,20 @@ def test_v2_prompts_render():
     for n in ("stage3_v0c", "stage3_s0"):
         t = render(n, K=16, top_n=10, dessert="donut", type_hint="CakeBox", extra_block="")
         assert "16" in t and "{" not in t.replace('"', "")
+
+
+def test_grid_file_threadsafe(tmp_path):
+    """สร้าง grid พร้อมกันหลาย thread ต้องไม่พังและได้ไฟล์ครบ (เคยทำ kernel ตายตอน workers > 1)"""
+    from concurrent.futures import ThreadPoolExecutor
+    from PIL import Image
+    from src.stage3_rerank import grid_file
+    paths = []
+    for i in range(16):
+        p = tmp_path / f"{i}.png"
+        Image.new("RGB", (200, 150), (i * 15, 80, 120)).save(p)
+        paths.append(str(p))
+    jobs = [paths[k:] + paths[:k] for k in range(16)] * 2              # ซ้ำกัน 2 รอบ = อ่าน/เขียนไฟล์เดียวกันพร้อมกัน
+    with ThreadPoolExecutor(8) as ex:
+        outs = list(ex.map(lambda ps: grid_file(ps, tmp_path / "grids", cell=96), jobs))
+    assert all(o.exists() and o.stat().st_size > 0 for o in outs) and len(set(outs)) == 16
+    assert not list((tmp_path / "grids").glob("*.tmp.jpg"))
