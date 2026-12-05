@@ -55,7 +55,8 @@ def status(data, models: list[str], config: str = "config.yaml", configs_dir: st
                 imgs = set(data.fold_images(k))
                 recs = [r for r in load_records(name, f"fold{k}", 0, config, cfg_hash=h) if r["image_id"] in imgs]
                 row[f"f{k}"] = f"{len(recs)}/{len(imgs)}"
-                n_fail += sum(1 for r in recs if not r.get("ok"))
+                from run_experiment import needs_retry
+                n_fail += sum(1 for r in recs if needs_retry(r))
                 done_all &= len(recs) == len(imgs)
             row["ล้ม"] = n_fail
             row["ครบ 5 fold"] = "✔" if done_all else ""
@@ -93,8 +94,9 @@ def estimate_hours(wall: pd.DataFrame, data, model: str, zs=ZS) -> pd.DataFrame:
         if name:
             from .pipeline import config_hash
             h = config_hash(_cfg(model, z, data))
+            from run_experiment import needs_retry
             for k in range(data.n_folds):
-                done = {r["image_id"] for r in load_records(name, f"fold{k}", 0, cfg_hash=h)}
+                done = {r["image_id"] for r in load_records(name, f"fold{k}", 0, cfg_hash=h) if not needs_retry(r)}
                 left += sum(1 for i in data.fold_images(k) if i not in done)
         rows.append({"Z": z, "วินาที/ภาพ (วัดจริง)": spi, "ภาพที่เหลือ": left, "ชั่วโมงที่เหลือ": spi * left / 3600 if left else 0.0})
     return pd.DataFrame(rows).set_index("Z")
