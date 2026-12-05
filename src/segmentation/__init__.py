@@ -2,9 +2,8 @@
 
     masks.py      ทำความสะอาด mask, วางบนพื้นขาว, กติกา fallback (ไม่ต้องใช้ GPU)
     store.py      SegStore: map ภาพดิบ -> ภาพที่ตัดแล้ว ตาม manifest (ภาพที่ fallback ใช้ภาพดิบ)
-    backends.py   ตัวตัดภาพ: YOLOv8-seg (FoodSeg103) / SAM 3 (text prompt) — โหลดเฉพาะตอนใช้
+    backends.py   ตัวตัดภาพ: SAM 3 (โมเดลสำเร็จรูป ตัดตามข้อความ) — โหลดเฉพาะตอนใช้
     run.py        ตัดภาพทั้งชุด (resume ได้) -> data/processed/segmentation/<dessert|box>/<วิธี>/
-    foodseg103.py ดาวน์โหลด FoodSeg103 -> รูปแบบ YOLO-seg, เทรน YOLOv8x-seg, วัด IoU แบบ อาหาร/พื้นหลัง
     embed.py      SigLIP embedding ของภาพที่ตัดแล้ว (ไฟล์แยกจากของเดิม ไม่เขียนทับ)
     review.py     ภาพซ้อน mask, แผ่นรวมภาพ, เครื่องมือให้คนตรวจ (ipywidgets)
 """

@@ -1,6 +1,6 @@
-"""ตัดพื้นหลังทั้งชุดแล้วเก็บบน Drive (ทำครั้งเดียว การทดลอง E3 ใช้ผลที่เก็บไว้ ไม่ต้องรัน YOLO/SAM ซ้ำ)
+"""ตัดพื้นหลังทั้งชุดแล้วเก็บบน Drive (ทำครั้งเดียว การทดลอง E3 ใช้ผลที่เก็บไว้ ไม่ต้องรัน SAM 3 ซ้ำ)
 
-ใช้:  python -m src.segmentation.run --kind dessert [--method yolo_foodseg103|sam3] [--limit 10] [--overwrite]
+ใช้:  python -m src.segmentation.run --kind dessert [--method sam3] [--limit 10] [--overwrite]
       python -m src.segmentation.run --kind box     [--method sam3]
 
 resume: ภาพที่มีใน progress.jsonl แล้วจะถูกข้าม (ต้องใช้ค่าตั้งเดิม — params.json ต่างกันจะหยุดและบอกให้ใช้ --overwrite)
@@ -156,7 +156,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="config.yaml")
     ap.add_argument("--kind", required=True, choices=["dessert", "box"])
-    ap.add_argument("--method", default=None, choices=["yolo_foodseg103", "sam3"])
+    ap.add_argument("--method", default=None, choices=["sam3"])
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--overwrite", action="store_true")
     args = ap.parse_args(argv)

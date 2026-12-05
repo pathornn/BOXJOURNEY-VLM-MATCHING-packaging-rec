@@ -1,42 +1,15 @@
 """ตัวตัดภาพ — ทุกตัวมี .mask(PIL.Image) -> (mask bool HxW ขนาดเท่าภาพ, {"n_inst", "score_max"})
 
-    yolo_foodseg103   YOLOv8x-seg ที่เทรนบน FoodSeg103 (ตามขั้นตอนของเล่มงานต้นแบบ) — ใช้กับภาพขนม
-                      mask = union ของทุก instance ที่ conf >= conf (FoodSeg103 แยกวัตถุดิบ เช่น เค้ก/สตรอว์เบอร์รี/ครีม)
-    sam3              SAM 3 (facebook/sam3, ต้องขอสิทธิ์บน Hugging Face) ตัดตามข้อความ เช่น "box", "paper bag"
-                      mask = union ของทุก instance ของทุก prompt ที่คะแนน >= threshold
+    sam3   SAM 3 (facebook/sam3 — โมเดลสำเร็จรูป ไม่ต้องเทรน แต่ต้องขอสิทธิ์บน Hugging Face) ตัดตามข้อความ
+           ขนม: "dessert", "food" · กล่อง: "box", "paper bag"
+           mask = union ของทุก instance ของทุก prompt ที่คะแนน >= threshold
 
-โหลดโมเดลเฉพาะตอนสร้าง (import torch/ultralytics/transformers ภายในฟังก์ชัน) เพื่อให้ส่วนอื่นรันบน CPU ได้
+โหลดโมเดลเฉพาะตอนสร้าง (import torch/transformers ภายในฟังก์ชัน) เพื่อให้ส่วนอื่นรันบน CPU ได้
+เพิ่มวิธีอื่นภายหลัง: เขียนคลาสที่มี .mask() แล้วเพิ่มใน make_segmenter และ masks.METHODS
 """
 from __future__ import annotations
 
 import numpy as np
-
-
-class YoloSegmenter:
-    name = "yolo_foodseg103"
-
-    def __init__(self, weights: str, conf: float = 0.25, imgsz: int = 640, device: str | None = None):
-        from pathlib import Path
-
-        from ultralytics import YOLO
-
-        if not Path(weights).exists():
-            raise FileNotFoundError(f"ไม่พบน้ำหนัก {weights} — เทรนในส่วน 6.1 ก่อน หรือใช้ method: sam3")
-        self.model, self.conf, self.imgsz, self.device = YOLO(weights), float(conf), int(imgsz), device
-
-    def mask(self, img) -> tuple[np.ndarray, dict]:
-        im = img.convert("RGB")
-        r = self.model.predict(im, conf=self.conf, imgsz=self.imgsz, retina_masks=True, verbose=False,
-                               device=self.device)[0]
-        H, W = im.height, im.width
-        if r.masks is None or len(r.masks) == 0:
-            return np.zeros((H, W), dtype=bool), {"n_inst": 0, "score_max": 0.0}
-        m = r.masks.data.cpu().numpy() > 0.5                       # (N, H, W) ขนาดภาพจริงเมื่อ retina_masks=True
-        if m.shape[1:] != (H, W):                                  # กันเวอร์ชันที่คืนขนาด letterbox
-            from PIL import Image
-            m = np.stack([np.asarray(Image.fromarray(x.astype(np.uint8) * 255).resize((W, H), Image.NEAREST)) > 127 for x in m])
-        conf = r.boxes.conf.cpu().numpy() if r.boxes is not None else np.ones(len(m))
-        return m.any(axis=0), {"n_inst": int(len(m)), "score_max": float(conf.max()) if len(conf) else 0.0}
 
 
 class Sam3Segmenter:
@@ -86,8 +59,6 @@ class Sam3Segmenter:
 def make_segmenter(kcfg: dict, device: str | None = None):
     """kcfg = seg_kind_cfg(...)"""
     m = kcfg["model"]
-    if kcfg["method"] == "yolo_foodseg103":
-        return YoloSegmenter(m["weights"], m.get("conf", 0.25), m.get("imgsz", 640), device)
     if kcfg["method"] == "sam3":
         return Sam3Segmenter(m.get("checkpoint", "facebook/sam3"), m["prompts"], m.get("threshold", 0.5),
                              m.get("mask_threshold", 0.5), device)
