@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from .prompts import load_prompt, render
-from .vlm_client import CacheMiss, ask
+from .vlm_client import CacheMiss, QuotaExhausted, ask
 
 # Pillow/FreeType ไม่ปลอดภัยเมื่อหลาย thread โหลดฟอนต์/วาดพร้อมกัน (kernel ตายเงียบๆ ตอนเริ่ม stage 3 ที่ workers > 1)
 # -> สร้าง grid ทีละอัน (ใช้เวลาเสี้ยววินาที) ส่วนการเรียก VLM ยังทำพร้อมกันได้
@@ -217,7 +217,7 @@ def run_stage3(image_path: str, image_id: str, candidates: list[str], rep_image:
                         "notes": str((parsed or {}).get("notes", "")) if isinstance(parsed, dict) else "",
                         "reasons": pr["reasons"], "n_invalid": pr["n_invalid"], "n_dup": pr["n_dup"],
                         "n_items": pr["n_items"], "ok": pr["ok"], "error": "" if pr["ok"] else "empty_ranking"})
-        except CacheMiss:
+        except (CacheMiss, QuotaExhausted):
             raise
         except Exception as e:
             rec.update({"picked": [], "positions": [], "reasons": [], "n_invalid": 0, "n_dup": 0, "n_items": 0,
@@ -256,7 +256,7 @@ def _run_stage3_score(image_path, image_id, candidates, rep_image, prompt_name, 
                 for i, g in enumerate(order):
                     sums[g] = sums.get(g, 0.0) + ps["scores"][i]
                     cnt[g] = cnt.get(g, 0) + 1
-        except CacheMiss:
+        except (CacheMiss, QuotaExhausted):
             raise
         except Exception as e:
             rec.update({"scores": [], "notes": "", "n_invalid": 0, "n_dup": 0, "n_missing": K, "ok": False,

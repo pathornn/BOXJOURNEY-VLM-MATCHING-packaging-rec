@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from .prompts import load_prompt, render, type_block
-from .vlm_client import CacheMiss, ask
+from .vlm_client import CacheMiss, QuotaExhausted, ask
 
 
 def stage1_schema(box_types: list[str]) -> dict:
@@ -104,7 +104,7 @@ def run_stage1(image_path: str, prompt_name: str, model: str, box_types: list[st
         parsed = ask(model=model, images=images, prompt=prompt, schema=stage1_schema(box_types), run_id=run_id,
                      meta={**(meta or {}), "stage": 1}, cache_tag=cache_tag, prompt_version=prompt_name,
                      cache_only=cache_only, config_path=config_path)
-    except CacheMiss:
+    except (CacheMiss, QuotaExhausted):
         raise
     except Exception as e:                      # JSON ผิดรูปแบบหลัง retry / API ล้ม -> บันทึกแล้วไปต่อ
         return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}", "scores": None, "dessert": "", "reason": ""}
