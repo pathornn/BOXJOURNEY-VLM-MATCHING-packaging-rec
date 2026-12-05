@@ -125,13 +125,23 @@ def extract(data: EvalData, batch_size: int = 32) -> None:
 # ---------------------------------------------------------------- evaluate (CPU)
 
 
-def load_embeddings(data: EvalData):
+def emb_files(dessert_variant: str | None = None, box_variant: str | None = None) -> tuple[str, str]:
+    """ชื่อไฟล์ embedding ภาพขนม/ภาพกล่อง · variant (E3) เช่น "seg-sam3" -> siglip_desserts__seg-sam3.npz"""
+    return (f"siglip_desserts__{dessert_variant}.npz" if dessert_variant else "siglip_desserts.npz",
+            f"siglip_packaging__{box_variant}.npz" if box_variant else "siglip_packaging.npz")
+
+
+def load_embeddings(data: EvalData, dessert_variant: str | None = None, box_variant: str | None = None):
     d = emb_dir(data)
+    fd, fp = emb_files(dessert_variant, box_variant)
     need = ["siglip_desserts.npz", "siglip_packaging.npz", "siglip_text.npz", "siglip_meta.json"]
     if any(not (d / f).exists() for f in need):
         raise SystemExit(f"ไม่พบ embedding ใน {d} — รัน python -m src.baselines.siglip --extract ก่อน (ใช้ GPU)")
-    des = np.load(d / "siglip_desserts.npz", allow_pickle=True)
-    pkg = np.load(d / "siglip_packaging.npz", allow_pickle=True)
+    for f in (fd, fp):
+        if not (d / f).exists():
+            raise SystemExit(f"ไม่พบ {d / f} — สกัด embedding ของภาพที่ตัดพื้นหลังแล้ว (06_E3_segmentation ส่วน 6.3) ก่อน")
+    des = np.load(d / fd, allow_pickle=True)
+    pkg = np.load(d / fp, allow_pickle=True)
     txt = np.load(d / "siglip_text.npz", allow_pickle=True)
     meta = json.loads((d / "siglip_meta.json").read_text(encoding="utf-8"))
     return des, pkg, txt, meta
@@ -176,8 +186,11 @@ def tune_l1_on_dev(data: EvalData, E: dict[str, np.ndarray], txt, scale: float) 
     return {"best": best, "grid": df.to_dict(orient="records")}
 
 
-def run(data: EvalData) -> None:
-    des, pkg, txt, meta = load_embeddings(data)
+def run(data: EvalData, dessert_variant: str | None = None, box_variant: str | None = None, suffix: str = "",
+        groupmean: bool = True, verbose: bool = True) -> dict:
+    """B1 (+ B1_groupmean) · E3: ใส่ variant เพื่อใช้ embedding ของภาพที่ตัดพื้นหลัง แล้วตั้งชื่อผลด้วย suffix (เช่น "_segD")
+    โปรโตคอลเดิมทุกอย่าง (เลือกชุดข้อความ/tau บน dev ใหม่ด้วย embedding ชุดนั้น) · คืน {ชื่อวิธี: ตารางรายภาพ}"""
+    des, pkg, txt, meta = load_embeddings(data, dessert_variant, box_variant)
     E = dict(zip(des["image_id"], des["emb"]))
     path2emb = dict(zip(pkg["path"], pkg["emb"]))
     pk = pd.DataFrame({"path": pkg["path"], "sku": pkg["sku"].astype(str), "group_id": pkg["group_id"]})
@@ -195,23 +208,31 @@ def run(data: EvalData) -> None:
 
     tuned = tune_l1_on_dev(data, E, txt, meta["logit_scale"])
     ps, tau = tuned["best"]["prompt_set"], float(tuned["best"]["tau"])
-    print(f"เลือกบน dev: prompt_set={ps}, tau={tau} (dev macro-F1 {tuned['best']['dev_macro_f1']:.3f})")
+    if verbose:
+        print(f"เลือกบน dev: prompt_set={ps}, tau={tau} (dev macro-F1 {tuned['best']['dev_macro_f1']:.3f})")
 
     imgs = data.test_images
     X = np.stack([E[i] for i in imgs])
     ranks1, preds1 = l1_from_probs(type_probs(X, txt, ps, data.box_types, meta["logit_scale"]), data.box_types, tau)
     order_s = np.argsort(-(X @ S_mean.T), axis=1)
-    for method, G in (("B1", G_rep), ("B1_groupmean", G_mean)):
+    out = {}
+    for method, G in (("B1", G_rep), ("B1_groupmean", G_mean))[:2 if groupmean else 1]:
+        method = method + suffix
         order_g = np.argsort(-(X @ G.T), axis=1)
         preds = {img: {"L1_rank": ranks1[n], "L1_pred": preds1[n], "L2": [gids[j] for j in order_g[n]],
                        "L3": [skus[j] for j in order_s[n]]} for n, img in enumerate(imgs)}
         per = evaluate(method, preds, data)
         extra = {"checkpoint": meta["checkpoint"], "L1_prompt_set": ps, "L1_prompts": PROMPT_SETS[ps], "L1_tau": tau,
-                 "L2_group_embedding": "representative image" if method == "B1" else "mean of all images in group",
-                 "L3_sku_embedding": "mean of SKU images", "dev_tuning": tuned}
-        out = save_run(method, preds, per, data, extra)
-        print(f"{method}: L1 Jaccard {per.L1_jaccard.mean():.3f} · L2 nDCG@5 {per['L2_ndcg@5'].mean():.3f} · "
-              f"L2 Hit@1 {per['L2_hit@1'].mean():.3f} · L3 nDCG@10 {per['L3_ndcg@10'].mean():.3f} -> {out}")
+                 "L2_group_embedding": "mean of all images in group" if method.startswith("B1_groupmean") else "representative image",
+                 "L3_sku_embedding": "mean of SKU images", "dev_tuning": tuned,
+                 "dessert_embeddings": emb_files(dessert_variant, box_variant)[0],
+                 "packaging_embeddings": emb_files(dessert_variant, box_variant)[1]}
+        path = save_run(method, preds, per, data, extra)
+        out[method] = per
+        if verbose:
+            print(f"{method}: L1 Jaccard {per.L1_jaccard.mean():.3f} · L2 nDCG@5 {per['L2_ndcg@5'].mean():.3f} · "
+                  f"L2 Hit@1 {per['L2_hit@1'].mean():.3f} · L3 nDCG@10 {per['L3_ndcg@10'].mean():.3f} -> {path}")
+    return out
 
 
 def main(argv=None):

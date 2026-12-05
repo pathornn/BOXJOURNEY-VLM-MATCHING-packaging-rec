@@ -27,9 +27,24 @@ models:
     base_url: "http://localhost:8000/v1"
     dtype: auto      # L4 / A100 หรือรุ่น quantized บน T4
 
-  # VLM เชิงพาณิชย์ผ่าน API (Google Gemini API)
+  # VLM open-weight ตัวอื่น (เพิ่มหลังทำครบทุกเฟส เพื่อดูภาพรวม) — คัดลอกบล็อกนี้ ตั้งชื่อ ตรวจ model_id บน Hugging Face
+  # และรุ่น vLLM ที่รองรับก่อนใช้ แล้วเพิ่มชื่อใน MODELS ของแต่ละ notebook (src/vllm_server.py อ่านค่าเหล่านี้)
+  # internvl3.5-4b:
+  #   backend: vllm
+  #   model_id: "OpenGVLab/InternVL3_5-4B"
+  #   trust_remote_code: true      # บางโมเดลต้องเปิด
+  #   max_model_len: 16384         # ไม่ใส่ = 16384 (T4 12288)
+  #   limit_images: 8              # ภาพต่อ call (few-shot k = 3 ใช้ 5, k = 5 ใช้ 7)
+  #   vllm_args: []                # flag เพิ่มเติมของ vllm serve
+  #   # vllm_dtype: auto           # ไม่ใส่ = T4 -> float16, GPU อื่น -> auto (เหมือนที่ใช้กับ Qwen ใน E1–E3)
+  # gemma3-4b:      { backend: vllm, model_id: "google/gemma-3-4b-it" }                    # ต้องยอมรับเงื่อนไขบน HF
+  # minicpm-v4.5:   { backend: vllm, model_id: "openbmb/MiniCPM-V-4_5", trust_remote_code: true }
+
+  # VLM เชิงพาณิชย์ผ่าน API (Google Gemini API) — เลิกใช้ตั้งแต่ E3 (retired)
+  # เก็บไว้เพื่อให้ผล E1 ที่รันแล้วตรวจซ้ำจาก cache ได้ (--cache-only) เท่านั้น · notebook ตั้งแต่ 06 ไม่เลือกโมเดลที่ retired
   api-main:
     backend: api
+    retired: true
     model_id: "gemini-3.5-flash-lite"
     base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
     api_key_env: VLM_API_KEY
@@ -74,3 +89,19 @@ data:
   n_folds: 5
   size_noise: 0.2                # ชุดขนาดมี noise: คูณแต่ละด้านด้วย U(0.8, 1.2)
   annotators: [a, b]             # รหัสผู้ติด tag / ผู้ประมาณขนาด 2 คน (คนที่ 3 ใช้รหัส c)
+
+# ===== เฟส 6: E3 segmentation (src/segmentation/) =====
+# ตัดภาพครั้งเดียวแล้วเก็บบน Drive: data/processed/segmentation/<dessert|box>/<วิธี>/ (manifest.csv + ภาพ + mask)
+# แก้ค่าในหัวข้อนี้ได้จนถึงขั้น freeze ใน 06 (ส่วน 6.2) — หลังจากนั้นห้ามแก้ (sha ของ manifest อยู่ใน config hash ของทุก run)
+segmentation:
+  dessert: {method: yolo_foodseg103, min_component: 0.01, fill_holes: false}   # yolo_foodseg103 (ตามเล่มต้นแบบ) | sam3
+  box: {method: sam3, min_component: 0.005, fill_holes: true}                  # หน้าต่างกล่องเป็นส่วนของกล่อง -> เติมรู
+  composite: {bg: [255, 255, 255], crop: false, margin: 0.06, feather: 1.0}    # พื้นขาว ขนาดเท่าภาพเดิม (ไม่ซูม)
+  fallback: {min_area: 0.02}             # ไม่พบวัตถุ / พื้นที่ < 2% -> ใช้ภาพดิบ (นับจำนวนรายงาน)
+  yolo_foodseg103: {weights: weights/yolo_foodseg103/train/weights/best.pt, conf: 0.25, imgsz: 640}
+  sam3:
+    checkpoint: facebook/sam3            # gated: ขอสิทธิ์บน Hugging Face + HF_TOKEN ใน Colab Secrets
+    threshold: 0.5
+    mask_threshold: 0.5
+    prompts: {dessert: [dessert, food], box: [box, paper bag]}                 # CookieBagBox มีทั้งกล่องและถุง
+  yolo_train: {model: yolov8x-seg.pt, epochs: 50, imgsz: 640, batch: 8, patience: 15, single_cls: false, workers: 4}

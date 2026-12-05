@@ -42,13 +42,15 @@ def _norm(x: np.ndarray) -> np.ndarray:
 class CandidateIndex:
     """โหลด embedding ครั้งเดียว (อ่าน npz ทั้งก้อนเข้าหน่วยความจำ — อ่านทีละ key จาก npz จะคลาย zip ใหม่ทุกครั้ง)"""
 
-    def __init__(self, data, sim: str = "rep"):
+    def __init__(self, data, sim: str = "rep", dessert_variant: str | None = None, box_variant: str | None = None):
+        """dessert_variant / box_variant (E3): ใช้ embedding ของภาพที่ตัดพื้นหลัง เช่น "seg-sam3" (None = ภาพดิบ)"""
         from .baselines.siglip import load_embeddings
 
         if sim not in SIM_MODES:
             raise ValueError(f"sim ต้องเป็น {SIM_MODES}")
         self.data, self.sim = data, sim
-        des, pkg, txt, meta = load_embeddings(data)
+        self.variant = (dessert_variant, box_variant)
+        des, pkg, txt, meta = load_embeddings(data, dessert_variant, box_variant)
         self.meta = meta
         self.txt = {k: txt[k] for k in txt.files}
         self.E = dict(zip(des["image_id"], des["emb"]))

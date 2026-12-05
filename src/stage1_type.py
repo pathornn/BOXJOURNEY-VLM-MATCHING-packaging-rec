@@ -39,7 +39,9 @@ def exemplar_groups(data, n_per_type: int = 3) -> dict[str, list[str]]:
     return out
 
 
-def make_exemplar_sheet(data, out_path: str | Path, n_per_type: int = 3, cell: int = 200, overwrite: bool = False) -> Path:
+def make_exemplar_sheet(data, out_path: str | Path, n_per_type: int = 3, cell: int = 200, overwrite: bool = False,
+                        rep_map: dict[str, str] | None = None) -> Path:
+    """rep_map (E3): group_id -> ภาพที่ใช้แทนภาพตัวแทนเดิม (เช่น ภาพกล่องที่ตัดพื้นหลังแล้ว) · กลุ่มที่เลือกยังเป็นชุดเดิม"""
     from PIL import Image, ImageDraw
 
     from .stage3_rerank import _DRAW_LOCK, fit_into, load_font
@@ -48,12 +50,13 @@ def make_exemplar_sheet(data, out_path: str | Path, n_per_type: int = 3, cell: i
     with _DRAW_LOCK:
         if out_path.exists() and not overwrite:
             return out_path
-        return _draw_sheet(data, out_path, n_per_type, cell, fit_into, load_font)
+        return _draw_sheet(data, out_path, n_per_type, cell, fit_into, load_font, rep_map)
 
 
-def _draw_sheet(data, out_path, n_per_type, cell, fit_into, load_font):
+def _draw_sheet(data, out_path, n_per_type, cell, fit_into, load_font, rep_map=None):
     from PIL import Image, ImageDraw
     rep = dict(zip(data.groups.group_id, data.groups.rep_image))
+    rep.update(rep_map or {})
     groups = exemplar_groups(data, n_per_type)
     label_w = 230
     sheet = Image.new("RGB", (label_w + cell * n_per_type, cell * len(data.box_types)), "white")
