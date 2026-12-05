@@ -61,6 +61,18 @@ def load_records(name: str, tag: str = "dev", repeat: int = 0, config: str = "co
     return [r for r in out if r.get("ok")] if only_ok else out
 
 
+TRANSIENT = ("APIError", "InternalServerError", "RateLimitError", "APITimeoutError", "APIConnectionError",
+             "ServiceUnavailable", "QuotaExhausted")
+
+
+def needs_retry(rec: dict) -> bool:
+    """ต้องรันภาพนี้ใหม่ไหม: ไม่ ok หรือมีบาง call ล้มเพราะเซิร์ฟเวอร์/เครือข่าย (เช่น 503, timeout)
+    ส่วน JSON ผิดรูปแบบเป็นคำตอบของโมเดลเอง (ได้ผลเดิมจาก cache) จึงไม่นับ"""
+    if not rec.get("ok"):
+        return True
+    return any(any(t in e for t in TRANSIENT) for e in rec.get("errors", []))
+
+
 def _append(path: Path, rec: dict) -> None:
     with _LOCK:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -76,8 +88,10 @@ def run_images(pipe: Pipeline, images: list[str], out: Path, repeat: int = 0, re
         for line in out.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 r = json.loads(line)
-                if r.get("ok") and r.get("cfg_hash") == pipe.cfg_hash:     # ค่าตั้งเปลี่ยน -> รันใหม่ (cache ของ VLM ยังช่วย)
+                if r.get("cfg_hash") == pipe.cfg_hash and not needs_retry(r):   # ค่าตั้งเปลี่ยน/ล้มชั่วคราว -> รันใหม่ (call ที่สำเร็จแล้วมาจาก cache)
                     done[r["image_id"]] = r
+                else:
+                    done.pop(r["image_id"], None)
     todo = [i for i in images if i not in done]
     if verbose:
         print(f"[{pipe.cfg['name']} r{repeat}] {len(images)} ภาพ · มีผลแล้ว {len(done)} · ต้องรัน {len(todo)}"

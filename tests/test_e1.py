@@ -37,3 +37,12 @@ def test_wall_log_roundtrip(tmp_path):
     E.log_wall(p, "m", "Z1", 1, 0.5, 0, "T4", 2)                                         # รอบที่ไม่มีภาพต้องรัน ไม่นับ
     w = E.wall_table(p)
     assert len(w) == 1 and w.seconds.iloc[0] == 120.0
+
+
+def test_needs_retry_transient_only():
+    from run_experiment import needs_retry
+    assert needs_retry({"ok": False, "errors": []})
+    assert needs_retry({"ok": True, "errors": ["stage3 perm 1: InternalServerError: Error code: 503"]})
+    assert needs_retry({"ok": True, "errors": ["stage3 perm 0: APITimeoutError: Request timed out."]})
+    assert not needs_retry({"ok": True, "errors": ["stage3 perm 2: ValueError: JSON ผิดรูปแบบหลังลองซ้ำ 2 ครั้ง"]})
+    assert not needs_retry({"ok": True, "errors": []})
