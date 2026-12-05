@@ -26,6 +26,32 @@ class CacheMiss(RuntimeError):
     """ใช้กับ cache_only=True: คำถามนี้ไม่มีใน cache (ใช้ตรวจว่ารันซ้ำจาก cache ได้ครบ)"""
 
 
+class QuotaExhausted(RuntimeError):
+    """API แจ้งว่าโควตารายวันหมด — หยุดทั้งรอบ (ส่งต่อก็เสียเปล่า) แล้วค่อยรันต่อวันถัดไป/หลังเพิ่มโควตา"""
+
+
+_RATE_LOCK = threading.Lock()
+_NEXT_SLOT: dict[str, float] = {}
+
+
+def _throttle(model: str, rpm: float | None) -> None:
+    """เว้นระยะคำขอให้ไม่เกิน rpm คำขอ/นาที ต่อโมเดล (ใช้ได้กับหลาย thread)"""
+    if not rpm:
+        return
+    gap = 60.0 / float(rpm)
+    with _RATE_LOCK:
+        now = time.time()
+        slot = max(now, _NEXT_SLOT.get(model, 0.0))
+        _NEXT_SLOT[model] = slot + gap
+    if slot > now:
+        time.sleep(slot - now)
+
+
+def _is_daily_quota(err: Exception) -> bool:
+    t = str(err)
+    return "PerDay" in t or "per day" in t.lower() or "RequestsPerDay" in t
+
+
 def load_config(config_path: str = "config.yaml") -> dict:
     with open(config_path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
@@ -186,10 +212,14 @@ def ask(
     tokens = {}
     elapsed_s = 0.0
 
+    # จำกัดอัตราคำขอ: models.<ชื่อ>.rpm ใน config.yaml หรือ env VLM_RPM (ใช้กับโมเดล API ที่มีโควตาต่อนาที)
+    rpm = m_cfg.get("rpm") or (os.environ.get("VLM_RPM") if m_cfg["backend"] != "vllm" else None)
+    n_api_tries = 6
     for attempt in range(max_json_attempts):
         # Retry อัตโนมัติเมื่อติด API / Rate limit
-        for api_try in range(5):
+        for api_try in range(n_api_tries):
             try:
+                _throttle(model, rpm)
                 t0 = time.time()
                 resp = client.chat.completions.create(**req_kwargs)
                 elapsed_s = round(time.time() - t0, 3)
@@ -202,10 +232,13 @@ def ask(
                     }
                 break
             except (RateLimitError, APIError) as e:
-                if api_try == 4:
+                if isinstance(e, RateLimitError) and _is_daily_quota(e):
+                    raise QuotaExhausted(f"{model}: โควตารายวันของ API หมด — {str(e)[:200]}") from e
+                if api_try == n_api_tries - 1:
                     raise
-                wait_s = 2 ** (api_try + 1)
-                print(f"[vlm_client] API error ({e}), retrying in {wait_s}s...")
+                # 429 (เกินโควตาต่อนาที) รอนานกว่า error อื่น ให้โควตาฟื้น
+                wait_s = min(15 * (api_try + 1), 60) if isinstance(e, RateLimitError) else 2 ** (api_try + 1)
+                print(f"[vlm_client] API error ({str(e)[:120]}), retrying in {wait_s}s...")
                 time.sleep(wait_s)
 
         if schema is None:

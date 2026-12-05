@@ -28,7 +28,7 @@ from src.data.common import load_cfg, natural_key
 from src.evaluation import evaluate, load_eval_data, save_run
 from src.pipeline import Pipeline, check_images, prompts_used, resolve_config
 from src.prompts import check_frozen
-from src.vlm_client import CacheMiss
+from src.vlm_client import CacheMiss, QuotaExhausted
 
 _LOCK = threading.Lock()
 
@@ -82,13 +82,18 @@ def run_images(pipe: Pipeline, images: list[str], out: Path, repeat: int = 0, re
     if verbose:
         print(f"[{pipe.cfg['name']} r{repeat}] {len(images)} ภาพ · มีผลแล้ว {len(done)} · ต้องรัน {len(todo)}"
               f"{' (cache-only)' if cache_only else ''}", flush=True)
-    misses = []
+    misses, quota = [], []
 
     def one(img):
+        if quota:                                    # โควตาหมดแล้ว ไม่ส่งต่อ
+            return img, None, "skipped"
         try:
             rec = pipe.run_image(img, repeat=repeat, cache_only=cache_only)
         except CacheMiss as e:
             misses.append(img)
+            return img, None, str(e)
+        except QuotaExhausted as e:
+            quota.append(str(e))
             return img, None, str(e)
         _append(out, rec)
         return img, rec, ""
@@ -97,12 +102,16 @@ def run_images(pipe: Pipeline, images: list[str], out: Path, repeat: int = 0, re
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         for fut in as_completed([ex.submit(one, i) for i in todo]):
             img, rec, err = fut.result()
+            if err == "skipped":
+                continue
             n += 1
             if rec is not None:
                 done[img] = rec
             if verbose and (rec is None or not rec["ok"] or rec["errors"] or n % 5 == 0 or n == len(todo)):
-                msg = "cache miss" if rec is None else ("ok" if not rec["errors"] else "; ".join(rec["errors"])[:150])
+                msg = (err[:80] if err else "cache miss") if rec is None else ("ok" if not rec["errors"] else "; ".join(rec["errors"])[:150])
                 print(f"  {n}/{len(todo)} {img}: {msg}", flush=True)
+    if quota:
+        raise SystemExit(f"หยุด: {quota[0]}\nภาพที่เสร็จแล้วถูกเก็บไว้ — รันเซลล์เดิมซ้ำเมื่อโควตากลับมา (ระบบข้ามภาพที่เสร็จแล้ว)")
     if misses:
         raise SystemExit(f"cache-only: ไม่มีใน cache {len(misses)} ภาพ เช่น {misses[:5]}")
     return [done[i] for i in images if i in done]

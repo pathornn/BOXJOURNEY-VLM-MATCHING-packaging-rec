@@ -255,3 +255,14 @@ def test_grid_file_threadsafe(tmp_path):
         outs = list(ex.map(lambda ps: grid_file(ps, tmp_path / "grids", cell=96), jobs))
     assert all(o.exists() and o.stat().st_size > 0 for o in outs) and len(set(outs)) == 16
     assert not list((tmp_path / "grids").glob("*.tmp.jpg"))
+
+
+def test_throttle_and_daily_quota_detection():
+    import time
+    from src.vlm_client import _is_daily_quota, _throttle
+    t = time.time()
+    for _ in range(3):
+        _throttle("unit-test-model", 600)                                   # 600/นาที = ห่าง 0.1 วินาที
+    assert time.time() - t >= 0.19
+    assert _is_daily_quota(Exception("quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier"))
+    assert not _is_daily_quota(Exception("quotaId: GenerateRequestsPerMinutePerProjectPerModel-FreeTier"))
