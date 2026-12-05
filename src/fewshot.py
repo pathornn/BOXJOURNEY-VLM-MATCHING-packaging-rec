@@ -110,8 +110,9 @@ class FewShotPool:
         return sc, nb
 
     # ---------------------------------------------------------------- ภาพย่อ
-    def thumb(self, img: str) -> str:
-        out = self.thumb_dir / f"{self.thumb_px}" / (Path(img).stem + ".jpg")
+    def thumb(self, img: str, src: str | Path | None = None, tag: str | None = None) -> str:
+        """ภาพย่อของตัวอย่าง · E3: src = ภาพที่ตัดพื้นหลังแล้ว, tag = ชื่อชุด (โฟลเดอร์แยก ไม่ปนกับภาพดิบ)"""
+        out = self.thumb_dir / (f"{self.thumb_px}" if tag is None else f"{self.thumb_px}_{tag}") / (Path(img).stem + ".jpg")
         if out.exists():
             return str(out)
         from PIL import Image
@@ -119,7 +120,7 @@ class FewShotPool:
         with _THUMB_LOCK:
             if not out.exists():
                 out.parent.mkdir(parents=True, exist_ok=True)
-                im = Image.open(self.data.paths["bakery_dir"] / img).convert("RGB")
+                im = Image.open(src if src is not None else self.data.paths["bakery_dir"] / img).convert("RGB")
                 im.thumbnail((self.thumb_px, self.thumb_px), Image.LANCZOS)
                 tmp = out.with_suffix(f".tmp{os.getpid()}_{threading.get_ident()}.jpg")
                 im.save(tmp, quality=90)

@@ -12,6 +12,12 @@
 E1: Z1 = stage1 + stage2 (stage3.enabled: false) · Z2 = เต็ม · Z3 = stage1.enabled: false (candidate จาก SigLIP อย่างเดียว)
 E2: Z1 + few_shot: {k, selection: retrieval|random} (prompt ต้องมี {example_block}) · B_knn = stage1: {source: knn}
     ดู src/fewshot.py — ตัวอย่างมาจากภาพที่ไม่ได้กำลังประเมินเท่านั้น (ต้อง set_exclude ก่อน)
+E3: segmentation: {dessert: true|false, box: true|false}  (วิธีตัดมาจาก config.yaml หัวข้อ segmentation หรือใส่
+    dessert_method / box_method ในไฟล์การทดลอง) — ภาพที่ถูกแทนด้วยภาพตัดพื้นหลัง:
+      dessert -> ภาพขนมที่ VLM เห็น (Image 1), ภาพตัวอย่าง few-shot, embedding ขนมใน stage 2 (และ L3)
+      box     -> แผ่นตัวอย่างกล่อง (Image 2), ภาพใน grid ของ stage 3, embedding กล่องใน stage 2 / L3
+    การเลือกตัวอย่าง few-shot (retrieval) ยังใช้ embedding ภาพดิบ -> ตัวอย่างชุดเดียวกันทุกเงื่อนไข เปลี่ยนแค่ภาพ
+    config ที่ไม่มี segmentation (E1/E2) ได้ค่าตั้งและ hash เหมือนเดิมทุกประการ
 
 v2 (03_pipeline_v2):
     stage2: {mode: score, alpha: 4, beta: 2}   คะแนน = z(sim) + alpha*คะแนนประเภท + beta*z(ความนิยม)
@@ -94,8 +100,7 @@ def resolve_config(exp: dict | str | Path, base_cfg: dict, overrides: dict | Non
     for k, v in (overrides or {}).items():
         set_dotted(cfg, k, v)
     _check_few_shot(cfg)
-    if any((cfg.get("segmentation") or {}).values()):
-        raise NotImplementedError("segmentation (E3) ยังไม่ได้ทำในเฟส 3 — จะเพิ่มใน 06_E3_segmentation")
+    _check_segmentation(cfg, base_cfg)
     if cfg.get("size", "none") not in ("none", None):
         raise NotImplementedError("ข้อมูลขนาด (E4) ยังไม่ได้ทำในเฟส 3 — จะเพิ่มใน 07_E4_size")
     if not cfg["stage1"]["enabled"] and cfg["stage2"]["mode"] != "none":
@@ -122,6 +127,42 @@ def _check_few_shot(cfg: dict) -> None:
         raise ValueError(f"few_shot ต้องใช้ prompt ที่มีช่อง {{example_block}} — {cfg['stage1']['prompt']} ไม่มี")
 
 
+def seg_settings(cfg: dict) -> dict | None:
+    seg = cfg.get("segmentation") or {}
+    return seg if (seg.get("dessert") or seg.get("box")) else None
+
+
+def _check_segmentation(cfg: dict, base_cfg: dict) -> None:
+    """E3: เติมวิธีตัดภาพ + sha256 ของ manifest (ตัดใหม่ -> hash เปลี่ยน -> --resume ไม่ใช้ผลเก่า)
+    ไม่เปิด segmentation -> ไม่แตะค่าตั้ง (hash ของ E1/E2 เท่าเดิม)"""
+    seg = cfg.get("segmentation") or {}
+    if not (seg.get("dessert") or seg.get("box")):
+        return
+    from .segmentation.masks import METHODS, seg_cfg
+    from .segmentation.store import manifest_sha, seg_root
+
+    s = seg_cfg(base_cfg)
+    out = {"dessert": bool(seg.get("dessert")), "box": bool(seg.get("box"))}
+    for kind in ("dessert", "box"):
+        if out[kind]:
+            m = seg.get(f"{kind}_method") or s[kind]["method"]
+            if m not in METHODS:
+                raise ValueError(f"segmentation.{kind}_method ต้องเป็น {METHODS} (ได้ {m})")
+            out[f"{kind}_method"] = m
+            out[f"{kind}_manifest"] = manifest_sha(seg_root(base_cfg, kind, m))
+    unknown = set(seg) - {"dessert", "box", "dessert_method", "box_method", "dessert_manifest", "box_manifest"}
+    if unknown:
+        raise ValueError(f"segmentation: ไม่รู้จัก {sorted(unknown)}")
+    cfg["segmentation"] = out
+
+
+def emb_variants(cfg: dict) -> tuple[str | None, str | None]:
+    """(variant ของ embedding ขนม, ของกล่อง) สำหรับ CandidateIndex — None = ภาพดิบ"""
+    seg = seg_settings(cfg) or {}
+    return (f"seg-{seg['dessert_method']}" if seg.get("dessert") else None,
+            f"seg-{seg['box_method']}" if seg.get("box") else None)
+
+
 def config_hash(cfg: dict) -> str:
     """hash ของค่าตั้งที่มีผลต่อผลลัพธ์ (ไม่รวม name/repeats) — ใช้ตอน --resume กันใช้ผลเก่าที่ค่าตั้งต่างกัน"""
     c = {k: v for k, v in cfg.items() if k not in ("name", "repeats")}
@@ -141,19 +182,52 @@ class Pipeline:
     def __init__(self, cfg: dict, data, index: CandidateIndex | None = None, config_path: str = "config.yaml"):
         self.cfg, self.data, self.config_path = cfg, data, config_path
         self.seed = int(data.cfg.get("seed", 42))
-        self.index = index if index is not None and index.sim == cfg["stage2"]["sim"] else CandidateIndex(data, cfg["stage2"]["sim"])
+        self._init_segmentation()
+        want = emb_variants(cfg)
+        ok_index = index is not None and index.sim == cfg["stage2"]["sim"] and getattr(index, "variant", (None, None)) == want
+        self.index = index if ok_index else CandidateIndex(data, cfg["stage2"]["sim"], *want)
         runs = Path(data.cfg.get("paths", {}).get("runs", "runs"))
         self.grid_dir = runs / "grids"
         self.exemplar = None
         self.fs = fs_settings(cfg)
         self.knn = cfg["stage1"]["enabled"] and cfg["stage1"].get("source", "vlm") == "knn"
         self.pool = get_pool(data, self.fs) if self.fs else None
+        # ภาพตัวแทนกลุ่มที่ VLM เห็น (แผ่นตัวอย่าง stage 1, grid stage 3) — E3 box: ภาพที่ตัดพื้นหลัง
+        self.rep_for_vlm = dict(self.index.rep_image)
+        if self.bstore is not None:
+            self.rep_for_vlm = {g: self.bstore.path(p, p) for g, p in self.index.rep_image.items()}
         if cfg["stage1"]["enabled"] and not self.knn and uses_exemplars(cfg["stage1"]["prompt"]):
-            self.exemplar = str(make_exemplar_sheet(data, data.paths["processed"] / "pipeline" / "stage1_exemplars.jpg"))
+            P = data.paths["processed"] / "pipeline"
+            if self.bstore is None:
+                self.exemplar = str(make_exemplar_sheet(data, P / "stage1_exemplars.jpg"))
+            else:
+                self.exemplar = str(make_exemplar_sheet(data, P / f"stage1_exemplars__seg-{self.bstore.method}-{self.bstore.sha()}.jpg",
+                                                        rep_map=self.rep_for_vlm))
         self.run_id = cfg["name"]
         self.cfg_hash = config_hash(cfg)
         self.prior = self.sku_prior = None
         self.excluded: set[str] | None = None
+
+    def _init_segmentation(self) -> None:
+        """E3: เปิดชุดภาพที่ตัดแล้ว และตรวจว่า manifest ตรงกับที่ใส่ไว้ใน config (ตอน resolve)"""
+        from .segmentation.store import SegStore
+
+        seg = seg_settings(self.cfg) or {}
+        self.dstore = self.bstore = None
+        for kind in ("dessert", "box"):
+            if not seg.get(kind):
+                continue
+            st = SegStore.open(self.data.cfg, kind, seg[f"{kind}_method"])
+            if st.sha() != seg.get(f"{kind}_manifest"):
+                raise RuntimeError(f"manifest ของ {kind}/{st.method} เปลี่ยนหลัง resolve_config — resolve ใหม่")
+            setattr(self, "dstore" if kind == "dessert" else "bstore", st)
+        self.seg_tag = f"seg-{self.dstore.method}-{self.dstore.sha()}" if self.dstore is not None else None
+
+    def example_path(self, image_id: str) -> str:
+        """ภาพย่อของตัวอย่าง few-shot — ภาพตัดพื้นหลังเมื่อเปิด segmentation ของขนม (ตัวอย่างชุดเดิม เปลี่ยนแค่ภาพ)"""
+        if self.dstore is None:
+            return self.pool.thumb(image_id)
+        return self.pool.thumb(image_id, src=self.dstore.path(image_id, self.data.paths["bakery_dir"] / image_id), tag=self.seg_tag)
 
     def set_exclude(self, images) -> None:
         """ตั้งภาพที่กำลังประเมิน — ความนิยมจะนับจากภาพอื่นเท่านั้น (กันรั่ว)"""
@@ -169,7 +243,8 @@ class Pipeline:
         return b
 
     def image_path(self, image_id: str) -> str:
-        return str(self.data.paths["bakery_dir"] / image_id)
+        raw = self.data.paths["bakery_dir"] / image_id
+        return self.dstore.path(image_id, raw) if getattr(self, "dstore", None) is not None else str(raw)
 
     def run_image(self, image_id: str, repeat: int = 0, cache_only: bool = False) -> dict:
         c, d = self.cfg, self.data
@@ -188,7 +263,7 @@ class Pipeline:
             ex = ex_paths = block = None
             if self.fs:
                 ex = self.pool.select(image_id, int(self.fs["k"]), self.fs["selection"], self.excluded, self.seed)
-                ex_paths = [self.pool.thumb(x) for x in ex]
+                ex_paths = [self.example_path(x) for x in ex]
                 block = example_block(self.pool, ex, first_example_index(c["stage1"]["prompt"]))
                 rec["few_shot"] = ex
             s1 = run_stage1(self.image_path(image_id), c["stage1"]["prompt"], c["model"], d.box_types, self.run_id,
@@ -212,7 +287,7 @@ class Pipeline:
         s3 = None
         if c["stage3"]["enabled"]:
             hint = ", ".join(l1_from_scores(scores, d.box_types, float(c["tau"]))[1]) if scores else ""
-            s3 = run_stage3(self.image_path(image_id), image_id, s2["candidates"], self.index.rep_image, c["stage3"]["prompt"],
+            s3 = run_stage3(self.image_path(image_id), image_id, s2["candidates"], self.rep_for_vlm, c["stage3"]["prompt"],
                             c["model"], int(c["stage3"]["top_n"]), int(c["stage3"]["permutations"]), self.seed, self.run_id,
                             self.grid_dir, cell=int(c["stage3"].get("cell", 224)), dessert=(s1 or {}).get("dessert", ""),
                             type_hint=hint, tiebreak=s2["candidates"], cache_tag=tag, cache_only=cache_only, meta=meta,

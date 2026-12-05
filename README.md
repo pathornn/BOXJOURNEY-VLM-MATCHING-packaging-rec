@@ -90,7 +90,7 @@ boxjourney-vlm-matching/
 ├── configs/                 # config ของแต่ละการทดลอง (override ค่าใน config.yaml)
 │   ├── dev/                 #   ใช้ตอนออกแบบ prompt (เฟส 3)
 │   ├── E1/ E2/ E3/ E4/
-├── notebooks/               # notebook Colab หนึ่งไฟล์ต่อเฟส
+├── notebooks/               # notebook Colab หนึ่งไฟล์ต่อเฟส (ตั้งแต่ 06: VLM open-weight เท่านั้น)
 │   ├── 00_setup_test.ipynb
 │   ├── 01_data.ipynb
 │   ├── 02_baselines.ipynb
@@ -521,39 +521,33 @@ for cfg in sorted(glob.glob(f"configs/E2/*_{MODEL}.yaml")):
 
 ### เฟส 6 — E3 Segmentation (สัปดาห์ 9–10)
 
-**Notebook:** `06_E3_segmentation.ipynb` · **Runtime:** L4 / A100 สำหรับเทรน YOLO, T4 สำหรับ inference
-**ได้:** ตาราง E3 แบบ 2 × 2
+**Notebook:** `06_E3_segmentation.ipynb` · **Runtime:** L4/A100 (ตัดภาพ, เทรน YOLO) · **L4** (VLM แบบเดียวกับ E2) · CPU (สรุปผล)
+**ได้:** ตาราง E3 แบบ 2 × 2, main effect / interaction, การแยกที่มา, `results/E3_selection.json`
 
-เตรียม segmentation ได้คู่ขนานตั้งแต่สัปดาห์ 3 เพราะต้องใช้เวลาเทรน:
+ตั้งแต่ E3 **ไม่ใช้ Gemini (`api-main`) แล้ว** — ใช้ VLM open-weight เท่านั้น (`api-main` อยู่ใน config แบบ `retired: true` ไว้ตรวจ E1 จาก cache)
+ฐาน = E2 `retrieval_k3` (Z1 + few-shot) · R = ผล E2 เดิม (config เหมือนกัน hash เท่ากัน) · รันเพิ่ม D (ขนมตัด), B (กล่องตัด), DB
 
-```python
-# ดาวน์โหลด FoodSeg103 ลง /content (ไม่ต้องเก็บบน Drive)
-!python -m src.segmentation.get_foodseg103 --dest /content/foodseg103
-
-# เทรน YOLOv8x-seg ตามขั้นตอนในเล่มงานต้นแบบ — เซฟ checkpoint ลง Drive (weights/)
-!python -m src.segmentation.train_yolo --data /content/foodseg103/data.yaml --project weights/yolo_foodseg103
-
-# ถ้า session หลุดระหว่างเทรน: เทรนต่อจาก checkpoint ล่าสุด
-!python -m src.segmentation.train_yolo --resume weights/yolo_foodseg103/train/weights/last.pt
-
-# ตัดพื้นหลังภาพขนม 201 ภาพ และภาพตัวแทนกล่อง (SAM 3, prompt "box") → เก็บใน data/processed/ บน Drive
-!python -m src.segmentation.segment_desserts --weights weights/yolo_foodseg103/train/weights/best.pt
-!python -m src.segmentation.segment_boxes --prompt box
-
-# สุ่มตรวจด้วยตา 50 + 50 ภาพ แล้วสกัด SigLIP embedding ของภาพที่ตัดแล้ว
-!python -m src.segmentation.sample_for_review --n 50
-!python -m src.baselines.siglip --extract --segmented
-```
-
-segment ภาพครั้งเดียวแล้วเก็บผลบน Drive การทดลอง E3 ไม่ต้องรัน YOLO/SAM ซ้ำ จึงใช้ GPU เฉพาะ VLM
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `src/segmentation/` | `run.py` ตัดภาพทั้งชุด (resume ได้) · `backends.py` YOLOv8-seg / SAM 3 · `foodseg103.py` เตรียมข้อมูล + เทรน + IoU · `embed.py` SigLIP ของภาพตัด · `review.py` ตรวจด้วยตา · `store.py` manifest |
+| `src/e3_tools.py` | เขียน `configs/E3`, สถานะ, factorial (main effect + interaction + Holm), แยกที่มา 4 × 4, เลือกค่าตั้ง E4 |
+| `src/vllm_server.py` | เปิด vLLM จากค่าใน `config.yaml` — เพิ่ม VLM open-weight ตัวใหม่ได้โดยไม่แก้โค้ด |
+| `config.yaml → segmentation` | วิธีตัด (ขนม `yolo_foodseg103` / `sam3`, กล่อง `sam3`), prompt, เกณฑ์ fallback, ค่าเทรน YOLO |
 
 ```python
+# PART = "seg"  : เทรน YOLOv8x-seg บน FoodSeg103 (resume ได้) -> ตัดภาพขนม + กล่องทั้งหมด -> ตรวจ -> freeze -> SigLIP ของภาพตัด
+!python -m src.segmentation.foodseg103 prepare --dest /content/foodseg103
+!python -m src.segmentation.foodseg103 train --data /content/foodseg103/data.yaml      # หรือ --resume
+!python -m src.segmentation.run --kind dessert
+!python -m src.segmentation.run --kind box
+# PART = "vlm"  : configs/E3/<ฐาน>_<R|D|B|DB>_<โมเดล>.yaml
 for cfg in sorted(glob.glob(f"configs/E3/*_{MODEL}.yaml")):
     for fold in range(5):
         !python run_experiment.py --config {cfg} --fold {fold} --resume
-
-!python -m src.summarize --experiment E3
 ```
+
+ภาพที่ตัดเก็บที่ `data/processed/segmentation/<dessert|box>/<วิธี>/` (manifest + ภาพ + mask) · sha ของ manifest อยู่ใน config hash ของทุก run
+ภาพที่ไม่พบวัตถุ / พื้นที่ < 2% ใช้ภาพดิบ · การเลือกตัวอย่าง few-shot ยังใช้ embedding ภาพดิบ (ตัวอย่างชุดเดิม เปลี่ยนแค่ภาพ)
 
 ### เฟส 7 — E4 ข้อมูลขนาดขนม (สัปดาห์ 11–12)
 
