@@ -1,0 +1,13 @@
+# สร้างโดย src.e3_tools.write_configs — E3 segmentation · ค่าอื่นมาจาก config.yaml (frozen)
+# วิธีตัดภาพมาจาก config.yaml หัวข้อ segmentation (hash ของ manifest ถูกใส่ใน config hash อัตโนมัติ)
+# R = configs/E2/retrieval_k3_qwen3vl-2b.yaml (ชื่อเดียวกัน -> ใช้ผลที่รันแล้ว)
+name: E2_retrieval_k3_qwen3vl-2b
+model: qwen3vl-2b
+stage1:
+  enabled: true
+  prompt: stage1_fs_v1
+stage3:
+  enabled: false
+few_shot:
+  k: 3
+  selection: retrieval

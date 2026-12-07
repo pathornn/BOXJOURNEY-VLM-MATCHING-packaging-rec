@@ -60,3 +60,9 @@ JSON ผิดรูปแบบ 0.0% · ความคงที่ {'jaccard@5
 - เก็บโมเดล qwen3vl-2b, qwen3vl-4b, api-main · ค่าอื่นล็อกเหมือน E1 (τ, α, β, K)
 - dev (qwen3vl-2b): zero-shot 0.337, B_knn k3 0.553, stage1_fs_v0a retrieval 0.459, stage1_fs_v0a random 0.322, stage1_fs_v0b retrieval 0.364, stage1_fs_v0b random 0.343
 - กติกาเลือก: JSON ผิด ≤ 2% · ค่าเฉลี่ย retrieval + random สูงสุด · ต่าง < 0.01 ใช้ v0a
+
+## 2026-12-07 04:49 · E3 segmentation · freeze
+
+- เลิกใช้ api-main (Gemini) ตั้งแต่ E3 — open-weight เท่านั้น · ฐาน = E2 retrieval_k3 (prompt stage1_fs_v1 เดิม)
+- ขนม: sam3 · กล่อง: sam3 · manifest {'dessert': '0ba9dc77e8ed', 'box': '0df073d66b82'}
+- fallback: ขนม 11/201, กล่อง 11/3280 · ตรวจด้วยตา: ไม่มี
