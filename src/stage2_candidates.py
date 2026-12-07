@@ -16,7 +16,7 @@ sim ถูก z-score ต่อภาพขนมก่อนรวมกับ�
 ความนิยม (prior, v2): log(1 + จำนวนภาพที่กลุ่มนั้นเป็น positive) แล้ว z-score — นับจากภาพที่มี label
 ยกเว้นภาพที่กำลังประเมิน (dev -> นับจาก 5 fold, fold k -> นับจาก dev + fold อื่น) เหมือนที่ B0 ใช้ train fold
 beta > 0 ใช้ได้กับทุก mode (บวกเข้ากับ z ของความคล้ายก่อนเลือก) · beta = 0 ได้ผลเหมือน v1 ทุกประการ
-size_ok (E4): ฟังก์ชัน group_id -> bool สำหรับกรองขนาด — ยังไม่ใช้ในเฟส 3
+size_ok (E4): ฟังก์ชัน group_id -> bool — กลุ่มที่ใส่ไม่ลงถูกเรียงไว้ท้ายทั้งใน order และ score (ไม่ลบทิ้ง)
 
 ใช้:  python -m src.stage2_candidates --split dev --K 24 --report-recall
           [--types siglip|none|run:<ชื่อการทดลอง dev>] [--mode quota] [--sim rep]
@@ -180,6 +180,8 @@ def select_candidates(index: CandidateIndex, image_id: str, K: int, type_scores:
         rest = sorted((j for j in range(len(gids)) if j not in cset), key=lambda j: (not ok[j], -(z[j] + ts[j]), gids[j]))
         order = cands + rest
         score = z + ts + 100.0 * np.isin(np.arange(len(gids)), cands)
+    if not ok.all():                # E4: กลุ่มที่ใส่ขนมไม่ลงอยู่ท้ายเสมอ — ทั้งใน order และใน score (L2 แบบ fusion เรียงด้วย score)
+        score = score - 1000.0 * (~ok)
     return {"candidates": [gids[j] for j in cands], "order": [gids[j] for j in order],
             "score": {gids[j]: round(float(score[j]), 4) for j in range(len(gids))},
             "z": {gids[j]: round(float(z_sim[j]), 4) for j in cands}, "mode": mode}

@@ -18,6 +18,10 @@ E3: segmentation: {dessert: true|false, box: true|false}  (วิธีตัด
       box     -> แผ่นตัวอย่างกล่อง (Image 2), ภาพใน grid ของ stage 3, embedding กล่องใน stage 2 / L3
     การเลือกตัวอย่าง few-shot (retrieval) ยังใช้ embedding ภาพดิบ -> ตัวอย่างชุดเดียวกันทุกเงื่อนไข เปลี่ยนแค่ภาพ
     config ที่ไม่มี segmentation (E1/E2) ได้ค่าตั้งและ hash เหมือนเดิมทุกประการ
+E4: size: {text, filter, source: team|noisy|vlm, rule: footprint|thesis, tol, est_prompt} — ดู src/size.py
+    text   -> ขนาดขนมเป็นข้อความใน prompt stage 1 (prompt ต้องมีช่อง {size_block} เช่น stage1_fs_size_v1)
+    filter -> กลุ่มที่ใส่ขนมไม่ลงถูกเรียงไว้หลังกลุ่มที่ใส่ลง (stage 2) · source vlm -> call ประมาณขนาดแยก (src/size_est.py)
+    size: none (ค่าเริ่มต้น) -> ไม่แตะอะไร hash ของ E1–E3 เท่าเดิม
 
 v2 (03_pipeline_v2):
     stage2: {mode: score, alpha: 4, beta: 2}   คะแนน = z(sim) + alpha*คะแนนประเภท + beta*z(ความนิยม)
@@ -42,9 +46,10 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from . import size as SZ
 from .fewshot import SELECTIONS, example_block, fs_settings, get_pool, uses_examples
 from .prompts import load_prompt
-from .stage1_type import first_example_index, l1_from_scores, make_exemplar_sheet, run_stage1, uses_exemplars
+from .stage1_type import first_example_index, l1_from_scores, make_exemplar_sheet, run_stage1, uses_exemplars, uses_size
 from .stage2_candidates import CandidateIndex, popularity_counts, prior_vector, select_candidates
 from .stage3_rerank import run_stage3
 
@@ -101,8 +106,7 @@ def resolve_config(exp: dict | str | Path, base_cfg: dict, overrides: dict | Non
         set_dotted(cfg, k, v)
     _check_few_shot(cfg)
     _check_segmentation(cfg, base_cfg)
-    if cfg.get("size", "none") not in ("none", None):
-        raise NotImplementedError("ข้อมูลขนาด (E4) ยังไม่ได้ทำในเฟส 3 — จะเพิ่มใน 07_E4_size")
+    _check_size(cfg)
     if not cfg["stage1"]["enabled"] and cfg["stage2"]["mode"] != "none":
         cfg["stage2"]["mode"] = "none"
     return cfg
@@ -125,6 +129,22 @@ def _check_few_shot(cfg: dict) -> None:
         raise ValueError("B_knn ใช้ selection: retrieval เท่านั้น")
     if not knn and not uses_examples(load_prompt(cfg["stage1"]["prompt"])):
         raise ValueError(f"few_shot ต้องใช้ prompt ที่มีช่อง {{example_block}} — {cfg['stage1']['prompt']} ไม่มี")
+
+
+def _check_size(cfg: dict) -> None:
+    """E4: เติมค่าเริ่มต้นของ size และตรวจว่าใช้คู่กับ prompt stage 1 ได้ (ไม่ใช้ขนาด -> "none" เหมือนเดิม)"""
+    cfg["size"] = SZ.normalize(cfg.get("size", "none"))
+    s = SZ.size_settings(cfg)
+    knn = cfg["stage1"].get("source", "vlm") == "knn"
+    if s is None:
+        if cfg["stage1"]["enabled"] and not knn and uses_size(cfg["stage1"]["prompt"]):
+            raise ValueError(f"{cfg['stage1']['prompt']} ต้องการข้อความขนาด — ใส่ size: {{text: true}}")
+        return
+    if s["text"]:
+        if not cfg["stage1"]["enabled"] or knn or not uses_size(cfg["stage1"]["prompt"]):
+            raise ValueError(f"size.text ต้องใช้ stage 1 ของ VLM กับ prompt ที่มีช่อง {{size_block}} ({cfg['stage1']['prompt']} ไม่มี)")
+    elif cfg["stage1"]["enabled"] and not knn and uses_size(cfg["stage1"]["prompt"]):
+        raise ValueError(f"{cfg['stage1']['prompt']} มีช่อง {{size_block}} แต่ size.text = false")
 
 
 def seg_settings(cfg: dict) -> dict | None:
@@ -175,6 +195,9 @@ def prompts_used(cfg: dict) -> list[str]:
         out.append(cfg["stage1"]["prompt"])
     if cfg["stage3"]["enabled"]:
         out.append(cfg["stage3"]["prompt"])
+    s = SZ.size_settings(cfg)
+    if s and s["source"] == "vlm":
+        out.append(s["est_prompt"])
     return out
 
 
@@ -205,6 +228,10 @@ class Pipeline:
                                                         rep_map=self.rep_for_vlm))
         self.run_id = cfg["name"]
         self.cfg_hash = config_hash(cfg)
+        # E4: ขนาดขนม / ขนาดกลุ่มกล่อง
+        self.size = SZ.size_settings(cfg)
+        self.gdims = SZ.group_dims(data) if self.size else None
+        self.dsizes = SZ.dessert_sizes(data, self.size["source"]) if self.size and self.size["source"] != "vlm" else None
         self.prior = self.sku_prior = None
         self.excluded: set[str] | None = None
 
@@ -253,6 +280,21 @@ class Pipeline:
         meta = {"image_id": image_id, "experiment": c["name"], "repeat": repeat}
         rec = {"image_id": image_id, "repeat": repeat, "cfg_hash": self.cfg_hash, "errors": []}
 
+        # ---- E4: ขนาดขนม (ผู้ใช้กรอก = ค่าจากทีม/มี noise · S4 = VLM ประมาณเองใน call แยก)
+        dsize = None
+        if self.size:
+            if self.size["source"] == "vlm":
+                from .size_est import run_size_est
+                se = run_size_est(self.image_path(image_id), self.size["est_prompt"], c["model"], self.run_id,
+                                  meta={**meta}, cache_tag=tag, cache_only=cache_only, config_path=self.config_path)
+                rec["size_est"] = {k: (list(v) if isinstance(v, tuple) else v) for k, v in se.items()}
+                dsize = se["size"]
+                if not se["ok"]:
+                    rec["errors"].append(f"size: {se['error']}")
+            else:
+                dsize = self.dsizes.get(image_id)
+            rec["size"] = {"source": self.size["source"], "dims": list(dsize) if dsize else None}
+
         # ---- stage 1
         s1 = None
         if self.knn:                             # B_knn: ป้ายของภาพข้างเคียงแทนคะแนน VLM (ไม่เรียก VLM)
@@ -268,7 +310,9 @@ class Pipeline:
                 rec["few_shot"] = ex
             s1 = run_stage1(self.image_path(image_id), c["stage1"]["prompt"], c["model"], d.box_types, self.run_id,
                             exemplar_path=self.exemplar, meta=meta, cache_tag=tag, cache_only=cache_only,
-                            config_path=self.config_path, examples=ex_paths, example_block=block)
+                            config_path=self.config_path, examples=ex_paths, example_block=block,
+                            size_block=SZ.size_text(dsize) if self.size and self.size["text"] and dsize else (
+                                "an unknown size" if self.size and self.size["text"] else None))
             if not s1["ok"]:
                 rec["errors"].append(f"stage1: {s1['error']}")
         rec["stage1"] = s1 or {}
@@ -278,10 +322,14 @@ class Pipeline:
         s2c = c["stage2"]
         if self.excluded is not None and image_id not in self.excluded:
             raise RuntimeError(f"{image_id} ไม่อยู่ในชุดที่ตั้งไว้ด้วย set_exclude — ความนิยมอาจรั่ว")
+        size_ok = (SZ.size_ok_fn(self.gdims, dsize, self.size["rule"], self.size["tol"])
+                   if self.size and self.size["filter"] else None)
         s2 = select_candidates(self.index, image_id, int(s2c["K"]), scores, mode=s2c["mode"], tau=float(c["tau"]),
                                alpha=float(s2c.get("alpha", 4.0)), floor=int(s2c.get("floor", 2)),
-                               prior=self.prior, beta=self._beta())
+                               prior=self.prior, beta=self._beta(), size_ok=size_ok)
         rec["stage2"] = {"candidates": s2["candidates"], "mode": s2["mode"], "score": s2["score"]}
+        if size_ok is not None:
+            rec["stage2"]["n_fit"] = int(sum(size_ok(g) for g in self.index.gids))
 
         # ---- stage 3
         s3 = None

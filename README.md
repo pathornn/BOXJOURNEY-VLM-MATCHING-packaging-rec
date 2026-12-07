@@ -552,23 +552,32 @@ for cfg in sorted(glob.glob(f"configs/E3/*_{MODEL}.yaml")):
 
 ### เฟส 7 — E4 ข้อมูลขนาดขนม (สัปดาห์ 11–12)
 
-**Notebook:** `07_E4_size.ipynb` · **Runtime:** ตามโมเดลหลัก
-**ได้:** ตาราง E4, MAE ของขนาดที่ VLM ประมาณ
+**Notebook:** `07_E4_size.ipynb` · **Runtime:** L4 (S1, S4) · CPU (เงื่อนไขที่ใช้ cache และสรุปผล)
+**ได้:** ตาราง E4 (เงื่อนไขขนาด × 4 cell ของ E3), fit@5, MAE ของขนาดที่ VLM ประมาณ, `configs/final/<โมเดล>.yaml`
+
+ทุกเงื่อนไขรันกับทั้ง 4 cell ของ E3 (R, D, B, DB) · S0 = ผล E3 (ไม่รันใหม่)
+
+| เงื่อนไข | วิธีใส่ขนาด | เรียก VLM ใหม่ |
+|---|---|---|
+| S1 | ขนาดขนมเป็นข้อความใน prompt stage 1 (`stage1_fs_size_v1`) | ใช่ |
+| S2 | กรองกลุ่มที่ใส่ขนมไม่ลง (กฎ footprint) ใน stage 2 | ไม่ (cache) |
+| S3 | S1 + S2 | ไม่ (cache ของ S1) |
+| S4 | VLM ประมาณขนาดเองใน call แยก (`size_est_v1`) แล้วกรอง | ใช่ (เฉพาะประมาณขนาด) |
+| S2n / S2h | S2 กับขนาด ±20% / กฎ 3 ด้านแบบเล่มต้นแบบ (สำรวจ) | ไม่ (cache) |
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `src/size.py` | ขนาดขนม/กล่อง, กฎการพอดี (footprint, thesis), ข้อความขนาด, fit@k, filter recall, ความคลาดเคลื่อนขนาด |
+| `src/size_est.py` | VLM ประมาณขนาด (S4) |
+| `src/e4_tools.py` | เขียน `configs/E4`, freeze prompt, สถานะ, เปรียบเทียบเฉลี่ยข้าม cell + Holm, เลือกค่าตั้งสุดท้าย |
+
+กฎการพอดีหลักไม่ใช้ความสูง เพราะค่าที่สามใน catalog ไม่ใช่ความสูงที่ใส่ขนมได้จริง (76% ของกลุ่ม < 4 ซม. ขณะที่ขนมสูงมัธยฐาน 5.5 ซม.)
+การกรองไม่ลบกลุ่มทิ้ง: กลุ่มที่ใส่ไม่ลงถูกเรียงไว้ท้าย
 
 ```python
-# S0, S1, S2, S3, S4, S2-noise × 2 โมเดล × 5 fold
 for cfg in sorted(glob.glob(f"configs/E4/*_{MODEL}.yaml")):
     for fold in range(5):
         !python run_experiment.py --config {cfg} --fold {fold} --resume
-
-!python -m src.summarize --experiment E4 --size-mae --report-empty-candidates
-```
-
-รันค่าตั้งสุดท้ายกับทุกโมเดลจาก E1 เพื่อได้ตารางรวม (ทีละโมเดล เปลี่ยน runtime ตามขนาดโมเดล):
-
-```python
-for fold in range(5):
-    !python run_experiment.py --config configs/final.yaml --model {MODEL} --fold {fold} --resume
 ```
 
 ### เฟส 8 — ประเมิน blind โดยผู้เชี่ยวชาญ (สัปดาห์ 12)
