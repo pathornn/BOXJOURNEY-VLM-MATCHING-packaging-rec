@@ -117,7 +117,7 @@ boxjourney-vlm-matching/
 │   ├── metrics.py
 │   ├── stats.py
 │   ├── summarize.py
-│   └── blind/
+│   └── blind/               # เฟส 8: แบบฟอร์ม blind + วิเคราะห์คะแนนผู้เชี่ยวชาญ
 ├── tests/
 ├── run_experiment.py
 ├── make_figures.py
@@ -583,16 +583,24 @@ for cfg in sorted(glob.glob(f"configs/E4/*_{MODEL}.yaml")):
 ### เฟส 8 — ประเมิน blind โดยผู้เชี่ยวชาญ (สัปดาห์ 12)
 
 **Notebook:** `08_blind_eval.ipynb` · **Runtime:** CPU
-**ได้:** คะแนนผู้เชี่ยวชาญ, Krippendorff's α
+**ได้:** แบบฟอร์มประเมิน (Google Form), คะแนนผู้เชี่ยวชาญ, Krippendorff's α, `results/blind_<TAG>_*`
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `src/blind/make_form.py` | เลือกระบบ, สุ่มภาพ test แบบแบ่งชั้นตามชนิดขนม, รวมกล่อง top-k ของทุกระบบเป็น pool ต่อภาพ (กล่องซ้ำแสดงครั้งเดียว), สลับลำดับ + หน้าซ้ำ, ภาพหน้าแบบฟอร์ม, Apps Script สร้าง Google Form, เฉลย + `design.json` (freeze) |
+| `src/blind/agreement.py` | Krippendorff's α (nominal / ordinal / interval) + bootstrap CI |
+| `src/blind/analyze.py` | อ่าน CSV จาก Google Form (หรือแบบยาว rater, page, box, rating), ถอดรหัส, QC, α, H@3 / OK@3 / Good@1 / H-nDCG@3, Friedman + Wilcoxon/Holm, Spearman กับ ground truth และ metric อัตโนมัติ, รายงาน |
+
+ระบบค่าเริ่มต้น: `B1` (SigLIP), `B_knn` (= `E2_knn_k3`), `E1_best` (E1 ของโมเดลหลัก), `final` (`configs/final/<โมเดลหลัก>.yaml`)
+ผู้ประเมินให้คะแนนกล่องทีละใบ (2 เหมาะ / 1 พอใช้ / 0 ไม่เหมาะ) โดยไม่เห็นชื่อระบบหรืออันดับ
 
 ```python
-# สุ่ม 40 ภาพจาก test fold, เอา top-3 ของ 3 ระบบมาสลับลำดับและซ่อนชื่อ
-# ได้ไฟล์ภาพ + CSV สำหรับทำ Google Form และไฟล์เฉลยว่าคำตอบไหนมาจากระบบไหน (เก็บแยก ห้ามแชร์ผู้ประเมิน)
-!python -m src.blind.make_form --n 40 --systems B1 E1_best final
+# PART = "form": สร้างชุดประเมิน -> data/processed/blind/<TAG>/blindform_<TAG>/ (ใช้ทำฟอร์ม) และ key/ (เฉลย ห้ามแชร์)
+!python -m src.blind.make_form --n 40 --systems B1 B_knn E1_best final --tag v1
+# build_form.gs -> script.google.com -> Run buildForm -> ได้ลิงก์ฟอร์ม
 
-# หลังเก็บคะแนน (export คำตอบจาก Google Form เป็น CSV ลง data/processed/)
-# ถอดรหัสระบบ, α, Friedman + Wilcoxon/Holm, Spearman กับ metric อัตโนมัติ
-!python -m src.blind.analyze --responses data/processed/blind_responses.csv
+# PART = "analysis": export คำตอบ (.csv) ไว้ใน data/processed/blind/<TAG>/responses/
+!python -m src.blind.analyze --tag v1
 ```
 
 ### เฟส 9 — วิเคราะห์และเขียน (สัปดาห์ 13–14)
