@@ -66,3 +66,9 @@ JSON ผิดรูปแบบ 0.0% · ความคงที่ {'jaccard@5
 - เลิกใช้ api-main (Gemini) ตั้งแต่ E3 — open-weight เท่านั้น · ฐาน = E2 retrieval_k3 (prompt stage1_fs_v1 เดิม)
 - ขนม: sam3 · กล่อง: sam3 · manifest {'dessert': '0ba9dc77e8ed', 'box': '0df073d66b82'}
 - fallback: ขนม 11/201, กล่อง 11/3280 · ตรวจด้วยตา: ไม่มี
+
+## 2026-12-07 09:01 · E4 ขนาด · freeze stage1_fs_size_v1 = stage1_fs_size_v0, size_est_v1 = size_est_v0a
+
+- ไปป์ไลน์ = E2 retrieval_k3 x 4 cell ของ E3 (R, D, B, DB) · open-weight เท่านั้น
+- กฎการพอดีหลัก = footprint (ค่าที่สามใน catalog ไม่ใช่ความสูงที่ใช้ได้: 76% ของกลุ่ม < 4 ซม.) · กฎ 3 ด้านเป็น S2h (สำรวจ)
+- S4 ประมาณขนาดใน call แยก (คะแนนประเภทเท่า S0) · dev (qwen3vl-2b): size_est_v0a/R rel err 0.600, size_est_v0a/D rel err 0.304, size_est_v0b/R rel err 0.581, size_est_v0b/D rel err 0.594

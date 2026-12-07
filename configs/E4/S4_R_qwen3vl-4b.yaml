@@ -1,0 +1,16 @@
+# สร้างโดย src.e4_tools.write_configs — E4 ขนาดขนม x cell ของ E3 · ค่าอื่นมาจาก config.yaml (frozen)
+# S4: VLM ประมาณขนาดเอง แล้วกรอง
+name: E4_S4_R_qwen3vl-4b
+model: qwen3vl-4b
+stage1:
+  enabled: true
+  prompt: stage1_fs_v1
+stage3:
+  enabled: false
+few_shot:
+  k: 3
+  selection: retrieval
+size:
+  filter: true
+  source: vlm
+  est_prompt: size_est_v1
