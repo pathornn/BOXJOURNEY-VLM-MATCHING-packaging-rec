@@ -1,4 +1,4 @@
-"""unit test ของ E4 ขนาดขนม (ไม่ต้องใช้ GPU/ข้อมูลจริง):  pytest tests/test_e4.py -v"""
+"""unit test ของ E4 ขนาดขนม — S2 เท่านั้น (ไม่ต้องใช้ GPU/ข้อมูลจริง):  pytest tests/test_e4.py -v"""
 import types
 from pathlib import Path
 
@@ -10,8 +10,6 @@ import yaml
 from src import e4_tools as E4
 from src import size as SZ
 from src.pipeline import config_hash, prompts_used, resolve_config
-from src.size_est import parse_size
-from src.stage1_type import build_prompt, uses_size
 from src.stage2_candidates import select_candidates
 
 TYPES = ["CakeBox", "FlatPastryBox", "SnackBox", "CookieBagBox"]
@@ -29,48 +27,27 @@ def test_fit_rules():
     ok = SZ.size_ok_fn({"a": (30, 30, 5), "b": (5, 5, 5), "c": None}, d)
     assert ok("a") and not ok("b") and ok("c") and ok("unknown")
     assert SZ.size_ok_fn({"a": (1, 1, 1)}, None) is None
-    assert SZ.size_text((18, 8.5, 5)) == "8.5 cm wide × 18 cm long × 5 cm high"
 
 
-def test_normalize_and_resolve():
-    assert SZ.normalize("none") == "none" and SZ.normalize(None) == "none" and SZ.normalize({"rule": "thesis"}) == "none"
+def test_normalize_and_resolve_s2_only():
+    assert SZ.normalize("none") == "none" and SZ.normalize(None) == "none" and SZ.normalize({"filter": False}) == "none"
     s = SZ.normalize({"filter": True})
     assert s == {"text": False, "filter": True, "source": "team", "rule": "footprint", "tol": 0.0, "est_prompt": None}
-    with pytest.raises(ValueError):
-        SZ.normalize({"filter": True, "source": "vlm"})                         # ต้องมี est_prompt
-    with pytest.raises(ValueError):
-        SZ.normalize({"text": True, "source": "vlm", "est_prompt": "x"})        # S4 ไม่ใส่ขนาดที่ VLM เดากลับเข้า prompt
-    with pytest.raises(ValueError):
-        SZ.normalize({"filter": True, "colour": 1})
+    assert SZ.normalize(s) == s                                                   # config ที่ resolve แล้วผ่านซ้ำได้
+    for bad in ({"text": True}, {"filter": True, "text": True}, {"filter": True, "source": "vlm", "est_prompt": "x"},
+                {"filter": True, "source": "noisy"}, {"filter": True, "rule": "thesis"}, {"filter": True, "colour": 1}):
+        with pytest.raises(ValueError):                                           # S1, S3, S4, S2n, S2h ถูกตัดออก
+            SZ.normalize(bad)
     base_exp = {"name": "x", "stage1": {"enabled": True, "prompt": "stage1_fs_v1"}, "stage3": {"enabled": False},
                 "few_shot": {"k": 3, "selection": "retrieval"}}
     a = resolve_config(base_exp, BASE)
     b = resolve_config({**base_exp, "size": "none"}, BASE)
     assert a["size"] == "none" and config_hash(a) == config_hash(b)               # S0 = config เดิม
-    with pytest.raises(ValueError):                                               # S1 ต้องใช้ prompt ที่มี {size_block}
-        resolve_config({**base_exp, "size": {"text": True}}, BASE)
-    s1 = resolve_config({**base_exp, "stage1": {"enabled": True, "prompt": "stage1_fs_size_v0"}, "size": {"text": True}}, BASE)
-    assert s1["size"]["text"] and s1["stage1"]["prompt"] == "stage1_fs_size_v0"
-    with pytest.raises(ValueError):                                               # prompt ขนาดแต่ไม่ได้เปิด text
-        resolve_config({**base_exp, "stage1": {"enabled": True, "prompt": "stage1_fs_size_v0"}}, BASE)
-    s4 = resolve_config({**base_exp, "size": {"filter": True, "source": "vlm", "est_prompt": "size_est_v0a"}}, BASE)
-    assert prompts_used(s4) == ["stage1_fs_v1", "size_est_v0a"]
-
-
-def test_size_prompts_render():
-    assert uses_size("stage1_fs_size_v0") and not uses_size("stage1_fs_v1")
-    t = build_prompt("stage1_fs_size_v0", TYPES, "- Image 3: CakeBox", "8 cm wide × 18 cm long × 5 cm high")
-    assert "measures about 8 cm wide" in t and "{" not in t
-    for v in ("size_est_v0a", "size_est_v0b"):
-        txt = Path(f"prompts/{v}.txt").read_text(encoding="utf-8")
-        assert "width_cm" in txt and "{" not in txt
-
-
-def test_parse_size():
-    assert parse_size({"width_cm": 20, "length_cm": 10, "height_cm": 5}) == ((10.0, 20.0, 5.0), "")
-    assert parse_size({"width_cm": 0.1, "length_cm": 10, "height_cm": 5})[0] is None
-    assert parse_size({"width_cm": "x", "length_cm": 10, "height_cm": 5})[0] is None
-    assert parse_size(None)[0] is None
+    s2 = resolve_config({**base_exp, "size": {"filter": True}}, BASE)
+    assert s2["size"]["filter"] and prompts_used(s2) == ["stage1_fs_v1"]          # ไม่มี call เพิ่ม
+    # hash ของ S2 เท่ากับรูปแบบเดิม (ผล S2 ที่รันแล้วใช้ต่อได้)
+    assert config_hash(s2) == config_hash({**s2, "size": {"text": False, "filter": True, "source": "team", "rule": "footprint",
+                                                          "tol": 0.0, "est_prompt": None}})
 
 
 class _Idx:
@@ -94,14 +71,12 @@ def test_filter_moves_unfit_groups_last_in_order_and_score():
     assert allok["score"] == plain["score"]                                     # ทุกกลุ่มใส่ลง = ไม่เปลี่ยนอะไร
 
 
-def test_fit_metrics_and_errors():
+def test_fit_metrics():
     gd = {"a": (30, 30, 5), "b": (5, 5, 5), "c": None}
     assert SZ.fit_at_k(["a", "b", "c"], gd, (10, 10, 3), k=3) == 0.5             # c ไม่รู้ขนาด -> ไม่นับ
     assert np.isnan(SZ.fit_at_k(["a"], gd, None))
     fr = SZ.filter_recall({"i1": {"a": 1.0, "b": 0.6, "c": 0.1}}, 0.5, gd, {"i1": (10, 10, 3)}, ["i1"])
     assert fr["pass_rate"] == 0.5 and fr["pairs"] == 2
-    e = SZ.size_errors({"i1": (20, 10, 6)}, {"i1": (10, 10, 3)})
-    assert e.abs_W.iloc[0] == 0 and e.abs_L.iloc[0] == 10 and e.rel_H.iloc[0] == 1.0
 
 
 def test_group_dims_invalid_is_none():
@@ -118,23 +93,25 @@ def test_cond_exp_and_configs(tmp_path, monkeypatch):
     e2 = "name: E2_retrieval_k3_m\nmodel: m\nstage1: {enabled: true, prompt: stage1_fs_v1}\nstage3: {enabled: false}\nfew_shot: {k: 3, selection: retrieval}\n"
     (tmp_path / "configs" / "E2" / "retrieval_k3_m.yaml").write_text(e2, encoding="utf-8")
     assert E4.cond_exp("S0", "R", "m") == yaml.safe_load(e2)
-    s1 = E4.cond_exp("S1", "D", "m", s1_prompt="stage1_fs_size_v0")
-    assert s1["name"] == "E4_S1_D_m" and s1["stage1"]["prompt"] == "stage1_fs_size_v0" and s1["segmentation"]["dessert"]
-    s4 = E4.cond_exp("S4", "B", "m", est_prompt="size_est_v0a")
-    assert s4["size"] == {"filter": True, "source": "vlm", "est_prompt": "size_est_v0a"} and s4["stage1"]["prompt"] == "stage1_fs_v1"
+    s2 = E4.cond_exp("S2", "D", "m")
+    assert s2["name"] == "E4_S2_D_m" and s2["size"] == {"filter": True} and s2["segmentation"]["dessert"]
+    assert s2["stage1"]["prompt"] == "stage1_fs_v1"
     assert E4.cond_exp("S0", "DB", "m")["name"] == "E3_retrieval_k3_DB_m"
+    for bad in ("S1", "S3", "S4", "S2n", "S2h"):
+        with pytest.raises(ValueError):
+            E4.cond_exp(bad, "R", "m")
     w = E4.write_configs(["m"])
-    assert len(w) == 4 * len(E4.ALL_CONDS)
+    assert len(w) == 4 * 2 and E4.ALL_CONDS == ("S0", "S2")
+    assert E4.write_configs(["m"]) == []                                          # ไม่เขียนทับไฟล์ที่มีอยู่
     nm = E4.names("m")
-    assert nm[("S0", "R")] == "E2_retrieval_k3_m" and nm[("S2h", "DB")] == "E4_S2h_DB_m"
-    r = resolve_config(str(E4.cfg_path("S2n", "R", "m")), BASE)
-    assert r["size"]["source"] == "noisy" and r["size"]["filter"]
+    assert nm[("S0", "R")] == "E2_retrieval_k3_m" and nm[("S2", "DB")] == "E4_S2_DB_m"
+    r = resolve_config(str(E4.cfg_path("S2", "R", "m")), BASE)
+    assert r["size"]["source"] == "team" and r["size"]["filter"]
 
 
-def test_choose_final_rule():
-    rows = [("S0", "R", 0.45), ("S0", "D", 0.47), ("S2", "D", 0.49), ("S2h", "D", 0.60)]
+def test_choose_final_rule_is_prespecified():
+    rows = [("S0", "R", 0.45), ("S0", "D", 0.47), ("S2", "D", 0.46), ("S2", "R", 0.60)]
     s = pd.DataFrame([{"model": "m", "cond": c, "cell": k, "L2 nDCG@5": v} for c, k, v in rows])
-    out = E4.choose_final(s, ["m"], {"m": {"use": "D"}})
-    assert out["m"]["use"] == {"cond": "S2", "cell": "D"}                       # S2h (สำรวจ) ไม่ถูกเลือก
-    s.loc[2, "L2 nDCG@5"] = 0.475
-    assert E4.choose_final(s, ["m"], {"m": {"use": "D"}})["m"]["use"] == {"cond": "S0", "cell": "D"}
+    out = E4.choose_final(s, ["m", "x"], {"m": {"use": "D"}})
+    assert out["m"]["use"] == {"cond": "S2", "cell": "D"}                       # cell ของ E3 + S2 แม้ S2 แย่กว่า/อีก cell ดีกว่า
+    assert out["m"]["S0"] == 0.47 and out["m"]["S2"] == 0.46 and "x" not in out

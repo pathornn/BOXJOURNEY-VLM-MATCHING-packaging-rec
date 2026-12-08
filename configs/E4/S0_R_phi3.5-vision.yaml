@@ -1,0 +1,12 @@
+# สร้างโดย src.e4_tools.write_configs — E4 ขนาดขนม x cell ของ E3 · ค่าอื่นมาจาก config.yaml (frozen)
+# S0 = config ของ E3 cell นี้ (ชื่อเดิม -> ใช้ผลที่รันแล้ว)
+name: E2_retrieval_k3_phi3.5-vision
+model: phi3.5-vision
+stage1:
+  enabled: true
+  prompt: stage1_fs_v1
+stage3:
+  enabled: false
+few_shot:
+  k: 3
+  selection: retrieval

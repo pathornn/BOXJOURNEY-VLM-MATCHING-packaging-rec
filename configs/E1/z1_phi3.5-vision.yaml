@@ -1,0 +1,5 @@
+# สร้างโดย src.dev_tools.freeze — ค่าอื่นมาจาก pipeline ใน config.yaml (frozen)
+name: E1_Z1_phi3.5-vision
+model: phi3.5-vision
+stage1: true
+stage3: {enabled: false}

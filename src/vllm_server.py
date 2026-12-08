@@ -8,9 +8,12 @@
     max_model_len: 16384           # T4 ใช้ 12288 ถ้าไม่ตั้ง
     limit_images: 8                # ภาพต่อ call (few-shot k = 5 ใช้ 7)
     gpu_memory_utilization: 0.90
-    trust_remote_code: false       # บางโมเดล (เช่น InternVL, MiniCPM-V) ต้องเป็น true
+    trust_remote_code: false       # บางโมเดล (เช่น InternVL, Ovis, Phi-3.5-vision) ต้องเป็น true
+    mm_processor_kwargs: {}        # ค่าของตัวแปลงภาพ เช่น {max_dynamic_patch: 6} (InternVL), {num_crops: 4} (Phi-3.5-vision)
+    mm_limits: {}                  # จำนวนสื่อชนิดอื่นต่อ call เช่น {audio: 0} (Gemma 4: ไม่จองหน่วยความจำให้เสียง)
+    chat_template_kwargs: {}       # ส่งไปกับทุกคำขอ (src/vlm_client.py) เช่น {enable_thinking: false}
     vllm_args: []                  # flag เพิ่มเติม เช่น ["--chat-template", "..."]
-    min_gpu_gb: 16                 # (ไม่บังคับ) เตือนถ้า GPU เล็กกว่านี้
+    min_gpu_gb: 16                 # (ไม่บังคับ) เตือนถ้า GPU เล็กกว่านี้ (และหยุดถ้าใช้ bfloat16 บน T4)
 
 ใช้:
     from src import vllm_server as V
@@ -37,6 +40,20 @@ def model_cfg(model: str, config: str = "config.yaml") -> dict:
     if m.get("backend") != "vllm":
         raise ValueError(f"{model}: backend = {m.get('backend')} (ต้องเป็น vllm)")
     return m
+
+
+def experiment_models(config: str = "config.yaml") -> list[str]:
+    """รายชื่อ VLM ที่ใช้ทดลอง (config.yaml -> experiment_models) — ทุก notebook ใช้รายการนี้"""
+    c = yaml.safe_load(open(config, encoding="utf-8"))
+    ms = c.get("models") or {}
+    out = list(c.get("experiment_models") or open_weight_models(config))
+    for m in out:
+        if "_" in m:
+            raise ValueError(f"ชื่อโมเดล {m!r} มี '_' — ใช้ '-' แทน (ชื่อการทดลองแยกส่วนด้วย '_')")
+        v = ms.get(m) or {}
+        if v.get("backend") != "vllm" or v.get("retired"):
+            raise ValueError(f"{m}: experiment_models ต้องเป็น VLM open-weight (backend vllm, ไม่ retired)")
+    return out
 
 
 def open_weight_models(config: str = "config.yaml", include_retired: bool = False) -> list[str]:
@@ -75,15 +92,18 @@ def gpu_name() -> str:
 def build_cmd(m: dict, gpu: str, port: int = PORT, low_ram: bool = True) -> list[str]:
     t4 = "T4" in gpu
     dtype = str(m.get("vllm_dtype") or ("float16" if t4 else "auto"))
+    limits = {"image": int(m.get("limit_images", 8)), **{k: int(v) for k, v in (m.get("mm_limits") or {}).items()}}
     cmd = ["vllm", "serve", m["model_id"], "--dtype", dtype,
            "--max-model-len", str(m.get("max_model_len", 12288 if t4 else 16384)),
-           "--limit-mm-per-prompt", json.dumps({"image": int(m.get("limit_images", 8))}),
+           "--limit-mm-per-prompt", json.dumps(limits),
            "--gpu-memory-utilization", str(m.get("gpu_memory_utilization", 0.90)),
            "--max-num-seqs", str(m.get("max_num_seqs", 2 if t4 else 4)), "--port", str(port)]
     if t4:
         cmd.append("--enforce-eager")
     if m.get("trust_remote_code"):
         cmd.append("--trust-remote-code")
+    if m.get("mm_processor_kwargs"):
+        cmd += ["--mm-processor-kwargs", json.dumps(m["mm_processor_kwargs"])]
     if low_ram:
         cmd += ["--mm-processor-cache-gb", "0"]         # กัน RAM ฝั่ง CPU เต็ม (Colab มี RAM น้อย)
     cmd += [str(x) for x in (m.get("vllm_args") or [])]
@@ -120,6 +140,8 @@ def ensure(model: str, config: str = "config.yaml", restart: bool = False, low_r
     gpu = gpu_name()
     if not gpu:
         raise RuntimeError("ไม่มี GPU — Runtime → Change runtime type")
+    if str(m.get("vllm_dtype", "")) == "bfloat16" and "T4" in gpu:
+        raise RuntimeError(f"{model} ต้องใช้ bfloat16 แต่ T4 ไม่รองรับ — Runtime → Change runtime type → L4")
     if m.get("min_gpu_gb"):
         import torch
         gb = torch.cuda.get_device_properties(0).total_memory / 1e9
@@ -143,3 +165,20 @@ def ensure(model: str, config: str = "config.yaml", restart: bool = False, low_r
                 err = [l for l in txt.splitlines() if "Error" in l or "ERROR" in l][-15:]
                 raise RuntimeError("vLLM หยุดทำงาน:\n" + "\n".join(err or txt.splitlines()[-20:]))
     return {"model": model, "model_id": m["model_id"], "gpu": gpu, "workers": recommended_workers(gpu)}
+
+
+def smoke(model: str, data, config: str = "config.yaml") -> dict:
+    """ทดลอง 1 call บนภาพ dev (stage 1 zero-shot, ไม่ใช้ cache) — ตรวจว่าโมเดลรับหลายภาพและตอบ JSON ได้ก่อนรันจริง"""
+    from .stage1_type import make_exemplar_sheet, run_stage1
+
+    ex = data.paths["processed"] / "pipeline" / "stage1_exemplars.jpg"
+    if not ex.exists():
+        make_exemplar_sheet(data, ex)
+    t0 = time.time()
+    r = run_stage1(str(data.paths["bakery_dir"] / data.dev_images[0]), "stage1_v1", model, data.box_types, f"smoke_{model}",
+                   exemplar_path=str(ex), cache_tag=f"smoke-{time.time():.0f}", config_path=config)
+    out = {"ok": bool(r.get("ok")), "seconds": round(time.time() - t0, 1), "scores": r.get("scores"), "error": r.get("error", "")}
+    print(f"smoke test {model}: {'✔' if out['ok'] else '✘'} ({out['seconds']}s) {out['scores'] or out['error'][:200]}")
+    if not out["ok"]:
+        raise RuntimeError(f"{model} ตอบไม่ได้/JSON ผิดรูปแบบบนภาพทดสอบ — ดู /content/vllm.log และ runs/smoke_{model}.jsonl")
+    return out

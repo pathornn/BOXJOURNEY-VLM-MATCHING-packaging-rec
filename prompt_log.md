@@ -72,3 +72,11 @@ JSON ผิดรูปแบบ 0.0% · ความคงที่ {'jaccard@5
 - ไปป์ไลน์ = E2 retrieval_k3 x 4 cell ของ E3 (R, D, B, DB) · open-weight เท่านั้น
 - กฎการพอดีหลัก = footprint (ค่าที่สามใน catalog ไม่ใช่ความสูงที่ใช้ได้: 76% ของกลุ่ม < 4 ซม.) · กฎ 3 ด้านเป็น S2h (สำรวจ)
 - S4 ประมาณขนาดใน call แยก (คะแนนประเภทเท่า S0) · dev (qwen3vl-2b): size_est_v0a/R rel err 0.600, size_est_v0a/D rel err 0.304, size_est_v0b/R rel err 0.581, size_est_v0b/D rel err 0.594
+
+## 2026-12-08 · เพิ่มโมเดล + E4 ใช้เฉพาะ S2
+
+- VLM ที่ทดลองทุกเฟส (config.yaml -> experiment_models): qwen3vl-2b, qwen3vl-4b, gemma4-e4b, internvl2.5-4b, ovis2-4b, phi3.5-vision
+  โมเดลใหม่ใช้ prompt / ค่าตั้งที่ freeze แล้วทุกตัว (stage1_v1, stage3_v1, stage1_fs_v1, τ, α, β, K, λ) — ไม่ปรับ prompt ต่อโมเดล
+- E4 เหลือเงื่อนไขเดียว: S2 (ผู้ใช้กรอกขนาด -> ดันกล่องที่ใส่ไม่ลงไปท้าย, กฎ footprint) เทียบ S0 (= ผล E3) ·
+  ตัด S1, S3, S4, S2n, S2h ออก -> ลบ prompts stage1_fs_size_v0/v1, size_est_v0a/v0b/v1 และ src/size_est.py (อยู่ใน git history)
+- ค่าตั้งสุดท้ายต่อโมเดล = cell ที่ E3 เลือก + S2 (กำหนดล่วงหน้า ไม่เลือกจากผล test)

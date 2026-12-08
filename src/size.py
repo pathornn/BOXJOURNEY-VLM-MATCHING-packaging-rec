@@ -1,19 +1,17 @@
-"""E4 ข้อมูลขนาดขนม — ขนาดขนม, ขนาดกลุ่มกล่อง, กฎการพอดี, ข้อความขนาดใน prompt, ตัวชี้วัดเรื่องขนาด
+"""E4 ข้อมูลขนาดขนม — ขนาดขนม, ขนาดกลุ่มกล่อง, กฎการพอดี, ตัวชี้วัดเรื่องขนาด
 
 ค่าตั้งในไฟล์การทดลอง (ไม่ใส่ = size: none เหมือน E1–E3 ทุกประการ):
-    size: {text: true}                                 S1  ขนาดขนม (ที่ผู้ใช้กรอก) เป็นข้อความใน prompt stage 1
-    size: {filter: true}                               S2  กรองกลุ่มกล่องที่ใส่ไม่ลงใน stage 2
-    size: {text: true, filter: true}                   S3
-    size: {filter: true, source: vlm}                  S4  VLM ประมาณขนาดเอง (call แยก: src/size_est.py) แล้วกรอง
-    size: {filter: true, source: noisy}                S2-noise  ขนาดคลาดเคลื่อน ±20%
-    size: {filter: true, rule: thesis}                 S2h (สำรวจ) กฎ 3 ด้านแบบเล่มต้นแบบ
+    size: {filter: true}      S2  ผู้ใช้กรอกขนาดขนม -> กลุ่มกล่องที่ใส่ไม่ลง (กฎ footprint) ถูกดันไปท้ายใน stage 2
+การทดลองใช้วิธีนี้วิธีเดียว — วิธีอื่น (ขนาดเป็นข้อความใน prompt, ให้ VLM ประมาณขนาดเอง, ขนาดมี noise, กฎ 3 ด้าน)
+ถูกตัดออกจากการทดลอง: ค่าอื่นใน size นอกจาก filter ต้องเป็นค่าเริ่มต้น (ไม่งั้น ValueError)
+ช่องอื่นใน SIZE_DEFAULTS คงไว้ให้ config ที่ resolve แล้วหน้าตาเหมือนเดิม (config hash ของ S2 ที่รันแล้วไม่เปลี่ยน)
 
-ขนาดขนม (data/processed/dessert_sizes.csv): team = ค่าเฉลี่ยของสมาชิก 2 คน · noisy = คูณแต่ละด้านด้วย U(0.8, 1.2)
+ขนาดขนม (data/processed/dessert_sizes.csv): team = ค่าเฉลี่ยของสมาชิก 2 คน (= "ขนาดที่ผู้ใช้กรอก")
 ขนาดกลุ่มกล่อง: คอลัมน์ W, L, H ของ catalog_groups.csv · กลุ่ม size_flag = invalid (ขนาด placeholder) ไม่ถูกกรอง
 
 กฎการพอดี (rule):
     footprint (หลัก)  กล่องผ่านเมื่อ ด้านสั้น ≥ ด้านสั้นของขนม และ ด้านยาว ≥ ด้านยาวของขนม (หมุนในแนวนอนได้) · ไม่ดูความสูง
-    thesis            เหมือน footprint และ ความสูงกล่อง ≥ ความสูงขนม (เกณฑ์ของงานต้นแบบ หน้า 43–44)
+    thesis            เหมือน footprint และ ความสูงกล่อง ≥ ความสูงขนม (เกณฑ์ของงานต้นแบบ หน้า 43–44) — ใช้แค่อธิบายข้อมูลใน 7.0
     เหตุที่ไม่ใช้ความสูงเป็นหลัก: ค่าที่สามใน catalog ไม่ใช่ความสูงที่ใส่ขนมได้จริง — 76% ของกลุ่มมีค่า < 4 ซม.
     (กลุ่มที่ผู้เชี่ยวชาญเลือก: มัธยฐาน 2.5 ซม. ขณะที่ขนมสูงมัธยฐาน 5.5 ซม.) ตัดสินจาก catalog โดยไม่ดูผลการทดลอง
     tol = ยอมให้กล่องเล็กกว่าขนมได้กี่สัดส่วน (0 = ต้องใหญ่กว่าหรือเท่ากัน)
@@ -29,8 +27,7 @@ import numpy as np
 import pandas as pd
 
 SIZE_DEFAULTS = {"text": False, "filter": False, "source": "team", "rule": "footprint", "tol": 0.0, "est_prompt": None}
-SOURCES = ("team", "noisy", "vlm")
-RULES = ("footprint", "thesis")
+RULES = ("footprint", "thesis")         # thesis ใช้ใน 7.0 (อธิบายว่าทำไมไม่ใช้ความสูง) เท่านั้น ไม่ใช่เงื่อนไขทดลอง
 
 Dims = tuple[float, float, float]
 
@@ -43,7 +40,7 @@ def size_settings(cfg: dict) -> dict | None:
 
 
 def normalize(s) -> dict | str:
-    """เติมค่าเริ่มต้น + ตรวจ (คืน "none" ถ้าไม่ได้ใช้ขนาด — ให้ hash ของ E1–E3 เท่าเดิม)"""
+    """เติมค่าเริ่มต้น + ตรวจ (คืน "none" ถ้าไม่ได้ใช้ขนาด — ให้ hash ของ E1–E3 เท่าเดิม) · รับเฉพาะ S2 ({filter: true})"""
     if s in (None, "none"):
         return "none"
     if not isinstance(s, dict):
@@ -52,17 +49,12 @@ def normalize(s) -> dict | str:
     if unknown:
         raise ValueError(f"size: ไม่รู้จัก {sorted(unknown)}")
     out = {**SIZE_DEFAULTS, **s}
-    if not (out["text"] or out["filter"]):
+    other = {k: out[k] for k in SIZE_DEFAULTS if k != "filter" and out[k] != SIZE_DEFAULTS[k]
+             and not (k == "tol" and float(out[k]) == 0.0)}
+    if other:
+        raise ValueError(f"E4 ใช้เฉพาะ S2 (size: {{filter: true}}) — ไม่รองรับ {other}")
+    if not out["filter"]:
         return "none"
-    if out["source"] not in SOURCES or out["rule"] not in RULES:
-        raise ValueError(f"size.source ต้องเป็น {SOURCES}, size.rule ต้องเป็น {RULES}")
-    if out["source"] == "vlm":
-        if out["text"]:
-            raise ValueError("size.source = vlm ใช้กับ filter เท่านั้น (S4) — ไม่ใส่ขนาดที่ VLM เดาเองกลับเข้า prompt")
-        if not out["est_prompt"]:
-            raise ValueError("size.source = vlm ต้องระบุ est_prompt (prompt ประมาณขนาด)")
-    else:
-        out["est_prompt"] = None
     out["tol"] = float(out["tol"])
     return out
 
@@ -114,15 +106,6 @@ def size_ok_fn(gdims: dict[str, Dims | None], d: Dims | None, rule: str = "footp
     return lambda g: cache.get(g, True)
 
 
-def size_text(d: Dims) -> str:
-    w, l = sorted(d[:2])
-    return f"{_fmt(w)} cm wide × {_fmt(l)} cm long × {_fmt(d[2])} cm high"
-
-
-def _fmt(x: float) -> str:
-    return f"{x:.0f}" if abs(x - round(x)) < 0.05 else f"{x:.1f}"
-
-
 # ---------------------------------------------------------------- ตัวชี้วัดเรื่องขนาด
 
 
@@ -159,22 +142,3 @@ def filter_recall(gt2: dict, thr: float, gdims: dict, sizes: dict[str, Dims], im
         per.append(np.mean(ok))
     return {"rule": rule, "tol": tol, "pairs": tot, "pass_rate": keep / tot if tot else math.nan,
             "images": len(per), "images_all_filtered": int(sum(1 for x in per if x == 0))}
-
-
-def size_errors(est: dict[str, Dims], ref: dict[str, Dims]) -> pd.DataFrame:
-    """ความคลาดเคลื่อนของขนาดที่ VLM ประมาณ เทียบค่าที่ทีมประมาณ (เรียง W ≤ L ทั้งสองฝั่ง)"""
-    rows = []
-    for img, e in est.items():
-        r = ref.get(img)
-        if r is None or e is None:
-            continue
-        ew, el = sorted(e[:2])
-        rw, rl = sorted(r[:2])
-        row = {"image_id": img}
-        for name, a, b in (("W", ew, rw), ("L", el, rl), ("H", e[2], r[2])):
-            row[f"est_{name}"], row[f"ref_{name}"] = a, b
-            row[f"abs_{name}"] = abs(a - b)
-            row[f"rel_{name}"] = abs(a - b) / b
-        row["rel_mean"] = np.mean([row["rel_W"], row["rel_L"], row["rel_H"]])
-        rows.append(row)
-    return pd.DataFrame(rows)

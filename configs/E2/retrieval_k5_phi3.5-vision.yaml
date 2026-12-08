@@ -1,0 +1,6 @@
+# สร้างโดย src.e2_tools.freeze_e2 — ไปป์ไลน์ Z1 (ไม่มี stage 3) + few-shot บน stage 1 · ค่าอื่นมาจาก config.yaml (frozen)
+name: E2_retrieval_k5_phi3.5-vision
+model: phi3.5-vision
+stage1: {enabled: true, prompt: stage1_fs_v1}
+stage3: {enabled: false}
+few_shot: {k: 5, selection: retrieval}

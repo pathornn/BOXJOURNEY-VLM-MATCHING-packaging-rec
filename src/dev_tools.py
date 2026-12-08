@@ -306,7 +306,7 @@ def call_summary(run_ids: list[str], runs: str | Path = "runs") -> pd.DataFrame:
         df = call_stats(rid, runs)
         if df.empty:
             continue
-        for stage, g in df.groupby(df.stage.astype(str)):          # stage 1, 3 หรือ "size" (E4 S4)
+        for stage, g in df.groupby(df.stage.astype(str)):          # stage 1 หรือ 3
             rows.append({"experiment": rid, "stage": int(stage) if stage.isdigit() else stage, "calls": len(g), "gpu": g.gpu.mode().iat[0],
                          "sec/call": g.elapsed_s.mean(), "p90 sec": g.elapsed_s.quantile(0.9),
                          "prompt tok": g.prompt_tokens.mean(), "output tok": g.completion_tokens.mean(),

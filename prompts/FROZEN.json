@@ -5,14 +5,9 @@
   "_from": {
     "stage1_v1": "stage1_v0b",
     "stage3_v1": "stage3_v0c",
-    "stage1_fs_v1": "stage1_fs_v0a",
-    "stage1_fs_size_v1": "stage1_fs_size_v0",
-    "size_est_v1": "size_est_v0a"
+    "stage1_fs_v1": "stage1_fs_v0a"
   },
   "_frozen_at": "2026-12-04T07:12:29",
   "stage1_fs_v1": "3679d023e86140c2447aada71c4a9b20422e4bb5d5c9d796ab015a6132658875",
-  "_frozen_at_E2": "2026-12-05T12:27:50",
-  "stage1_fs_size_v1": "fb2b612bea10db91fefe76ae7bc2dafa55ec859e5231980173bfc93f07f82b0a",
-  "size_est_v1": "ccc23efa7288e8bc29d7050f947061d958ff264e2f1f10e55070af7fa4097735",
-  "_frozen_at_E4": "2026-12-07T09:01:41"
+  "_frozen_at_E2": "2026-12-05T12:27:50"
 }

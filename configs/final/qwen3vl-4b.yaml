@@ -1,19 +1,18 @@
-# ค่าตั้งสุดท้ายของ qwen3vl-4b (เลือกใน 07_E4_size: {'cond': 'S3', 'cell': 'B'})
+# ค่าตั้งสุดท้ายของ qwen3vl-4b (07_E4_size: cell ที่ E3 เลือก + S2 = {'cond': 'S2', 'cell': 'D'})
 # สร้างโดย src.e4_tools.write_configs — E4 ขนาดขนม x cell ของ E3 · ค่าอื่นมาจาก config.yaml (frozen)
-# S3: ข้อความ + กรอง
-name: E4_S3_B_qwen3vl-4b
+# S2: กรองกล่องที่ใส่ไม่ลง
+name: E4_S2_D_qwen3vl-4b
 model: qwen3vl-4b
 stage1:
   enabled: true
-  prompt: stage1_fs_size_v1
+  prompt: stage1_fs_v1
 stage3:
   enabled: false
 few_shot:
   k: 3
   selection: retrieval
 segmentation:
-  dessert: false
-  box: true
+  dessert: true
+  box: false
 size:
-  text: true
   filter: true

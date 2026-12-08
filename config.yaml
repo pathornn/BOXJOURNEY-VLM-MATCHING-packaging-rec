@@ -7,6 +7,10 @@ paths: # path ใน repo (data/processed, runs, ... เป็น symlink ไป
   results: results
   weights: weights
 
+# VLM ที่ใช้ทดลองทุกเฟส (E1–E4, เฟส 8) — notebook อ่านรายการนี้ · เพิ่มโมเดลใหม่: เพิ่ม entry ใน models แล้วเพิ่มชื่อที่นี่
+# ชื่อโมเดลห้ามมี "_" (ใช้แยกส่วนของชื่อการทดลอง เช่น E1_Z1_<โมเดล>)
+experiment_models: [qwen3vl-2b, qwen3vl-4b, gemma4-e4b, internvl2.5-4b, ovis2-4b, phi3.5-vision]
+
 models:
   # VLM open-weight (รันบน Google Colab ผ่าน vLLM)
   qwen3vl-2b:
@@ -21,24 +25,40 @@ models:
     base_url: "http://localhost:8000/v1"
     dtype: float16   # T4
 
-  qwen3vl-8b:
+  qwen3vl-8b:                    # ไม่อยู่ใน experiment_models (ไม่ได้ทดลอง)
     backend: vllm
     model_id: "Qwen/Qwen3-VL-8B-Instruct"
     base_url: "http://localhost:8000/v1"
     dtype: auto      # L4 / A100 หรือรุ่น quantized บน T4
 
-  # VLM open-weight ตัวอื่น (เพิ่มหลังทำครบทุกเฟส เพื่อดูภาพรวม) — คัดลอกบล็อกนี้ ตั้งชื่อ ตรวจ model_id บน Hugging Face
-  # และรุ่น vLLM ที่รองรับก่อนใช้ แล้วเพิ่มชื่อใน MODELS ของแต่ละ notebook (src/vllm_server.py อ่านค่าเหล่านี้)
-  # internvl3.5-4b:
-  #   backend: vllm
-  #   model_id: "OpenGVLab/InternVL3_5-4B"
-  #   trust_remote_code: true      # บางโมเดลต้องเปิด
-  #   max_model_len: 16384         # ไม่ใส่ = 16384 (T4 12288)
-  #   limit_images: 8              # ภาพต่อ call (few-shot k = 3 ใช้ 5, k = 5 ใช้ 7)
-  #   vllm_args: []                # flag เพิ่มเติมของ vllm serve
-  #   # vllm_dtype: auto           # ไม่ใส่ = T4 -> float16, GPU อื่น -> auto (เหมือนที่ใช้กับ Qwen ใน E1–E3)
-  # gemma3-4b:      { backend: vllm, model_id: "google/gemma-3-4b-it" }                    # ต้องยอมรับเงื่อนไขบน HF
-  # minicpm-v4.5:   { backend: vllm, model_id: "openbmb/MiniCPM-V-4_5", trust_remote_code: true }
+  # ---- VLM open-weight ที่เพิ่มเข้ามา (ใช้โปรโตคอลเดียวกับ Qwen3-VL ทุกเฟส: prompt / ค่าตั้งที่ freeze แล้วไม่เปลี่ยน)
+  # ค่าที่ใส่เพิ่มอ่านโดย src/vllm_server.py (ดู docstring) · ทุกตัวรันบน L4 (24 GB) ได้ด้วย vLLM ตัวเดียวกับ Qwen
+  gemma4-e4b:
+    backend: vllm
+    model_id: "google/gemma-4-E4B-it"
+    vllm_dtype: bfloat16        # Gemma ไม่เสถียรใน float16 -> ต้องใช้ GPU ที่รองรับ bf16 (L4 / A100) ไม่ใช่ T4
+    min_gpu_gb: 20              # น้ำหนักรวม ~8B (effective 4B) ~16 GB
+    mm_limits: {audio: 0}       # ไม่ใช้เสียง -> ไม่จองหน่วยความจำให้ audio encoder
+    chat_template_kwargs: {enable_thinking: false}   # ปิดโหมดคิดก่อนตอบ (ให้ตอบ JSON ตรงๆ เหมือนโมเดลอื่น)
+
+  internvl2.5-4b:
+    backend: vllm
+    model_id: "OpenGVLab/InternVL2_5-4B"
+    trust_remote_code: true
+    max_model_len: 32768        # ภาพละ (tile + 1) x 256 token · few-shot k = 5 = 7 ภาพ
+    mm_processor_kwargs: {max_dynamic_patch: 6}     # ค่าเริ่มต้น 12 tile/ภาพ -> 7 ภาพเกิน context
+
+  ovis2-4b:
+    backend: vllm
+    model_id: "AIDC-AI/Ovis2-4B"
+    trust_remote_code: true
+    max_model_len: 32768        # ภาพละสูงสุด ~2,560 token (แบ่ง 9 ส่วน + ภาพรวม)
+
+  phi3.5-vision:
+    backend: vllm
+    model_id: "microsoft/Phi-3.5-vision-instruct"
+    trust_remote_code: true
+    mm_processor_kwargs: {num_crops: 4}             # ค่าที่ Microsoft แนะนำสำหรับหลายภาพต่อคำถาม (~750 token/ภาพ)
 
   # VLM เชิงพาณิชย์ผ่าน API (Google Gemini API) — เลิกใช้ตั้งแต่ E3 (retired)
   # เก็บไว้เพื่อให้ผล E1 ที่รันแล้วตรวจซ้ำจาก cache ได้ (--cache-only) เท่านั้น · notebook ตั้งแต่ 06 ไม่เลือกโมเดลที่ retired

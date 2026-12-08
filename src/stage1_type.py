@@ -73,18 +73,11 @@ def _draw_sheet(data, out_path, n_per_type, cell, fit_into, load_font, rep_map=N
     return out_path
 
 
-def build_prompt(prompt_name: str, box_types: list[str], example_block: str | None = None, size_block: str | None = None) -> str:
-    """size_block (E4): ข้อความขนาดขนม เช่น "8 cm wide × 18 cm long × 5 cm high" — ใส่เฉพาะ prompt ที่มีช่อง {size_block}"""
+def build_prompt(prompt_name: str, box_types: list[str], example_block: str | None = None) -> str:
     fields = {"type_block": type_block(box_types)}
     if example_block is not None:
         fields["example_block"] = example_block
-    if size_block is not None:
-        fields["size_block"] = size_block
     return render(prompt_name, **fields)
-
-
-def uses_size(prompt_name: str) -> bool:
-    return "{size_block}" in load_prompt(prompt_name)
 
 
 def first_example_index(prompt_name: str) -> int:
@@ -112,17 +105,14 @@ def parse_scores(parsed: dict | None, box_types: list[str]) -> tuple[dict[str, f
 def run_stage1(image_path: str, prompt_name: str, model: str, box_types: list[str], run_id: str,
                exemplar_path: str | None = None, meta: dict | None = None, cache_tag: str | None = None,
                cache_only: bool = False, config_path: str = "config.yaml",
-               examples: list[str] | None = None, example_block: str | None = None, size_block: str | None = None) -> dict:
-    """examples = path ของภาพตัวอย่าง few-shot (ต่อท้ายหลังแผ่นตัวอย่างกล่อง) · example_block = ข้อความป้ายของแต่ละภาพ
-    size_block (E4 S1/S3) = ข้อความขนาดขนม — ต้องใช้กับ prompt ที่มีช่อง {size_block} เท่านั้น"""
+               examples: list[str] | None = None, example_block: str | None = None) -> dict:
+    """examples = path ของภาพตัวอย่าง few-shot (ต่อท้ายหลังแผ่นตัวอย่างกล่อง) · example_block = ข้อความป้ายของแต่ละภาพ"""
     from .fewshot import uses_examples
 
     wants = uses_examples(load_prompt(prompt_name))
     if wants != bool(examples):
         raise ValueError(f"{prompt_name}: prompt {'ต้องการ' if wants else 'ไม่รองรับ'}ภาพตัวอย่าง few-shot แต่ได้ {len(examples or [])} ภาพ")
-    if uses_size(prompt_name) != (size_block is not None):
-        raise ValueError(f"{prompt_name}: prompt {'ต้องการ' if uses_size(prompt_name) else 'ไม่รองรับ'}ข้อความขนาด (size_block)")
-    prompt = build_prompt(prompt_name, box_types, example_block if wants else None, size_block)
+    prompt = build_prompt(prompt_name, box_types, example_block if wants else None)
     images = [image_path]
     if uses_exemplars(prompt_name):
         if not exemplar_path:

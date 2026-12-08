@@ -1,0 +1,17 @@
+# สร้างโดย src.e4_tools.write_configs — E4 ขนาดขนม x cell ของ E3 · ค่าอื่นมาจาก config.yaml (frozen)
+# S2: ผู้ใช้กรอกขนาด -> ดันกล่องที่ใส่ไม่ลงไปท้าย
+name: E4_S2_DB_ovis2-4b
+model: ovis2-4b
+stage1:
+  enabled: true
+  prompt: stage1_fs_v1
+stage3:
+  enabled: false
+few_shot:
+  k: 3
+  selection: retrieval
+segmentation:
+  dessert: true
+  box: true
+size:
+  filter: true

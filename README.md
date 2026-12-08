@@ -39,7 +39,9 @@
 | E1 Zero-shot | RQ1 | Z1 เฉพาะ stage 1 / Z2 ไปป์ไลน์เต็ม / Z3 ข้าม stage 1 |
 | E2 Few-shot | RQ2 | k = 1, 3, 5 × สุ่ม / retrieval |
 | E3 Segmentation | RQ3 | ขนม ดิบ/seg × กล่อง ดิบ/seg |
-| E4 ขนาด | RQ4 | S0–S4, S2-noise |
+| E4 ขนาด | RQ4 | S0 ไม่ใช้ขนาด / S2 ผู้ใช้กรอกขนาด → ดันกล่องที่ใส่ไม่ลงไปท้าย |
+
+**VLM ที่ทดลอง** (`config.yaml → experiment_models`, open-weight ทั้งหมด ผ่าน vLLM): Qwen3-VL-2B, Qwen3-VL-4B, Gemma 4 E4B, InternVL2.5-4B, Ovis2-4B, Phi-3.5-Vision
 
 ---
 
@@ -227,37 +229,16 @@ print(torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_
 
 ### 5. VLM open-weight บน Colab
 
-**ทางเลือก A: vLLM server เบื้องหลัง** (เร็วกว่า เหมาะกับรันเยอะ)
-
-`scripts/start_vllm.sh`:
-
-```bash
-#!/usr/bin/env bash
-# ใช้: bash scripts/start_vllm.sh <model-id> [dtype]
-MODEL_ID=$1
-DTYPE=${2:-auto}               # T4 ใช้ float16
-nohup vllm serve "$MODEL_ID" \
-  --dtype "$DTYPE" \
-  --max-model-len 16384 \
-  --limit-mm-per-prompt '{"image": 8}' \
-  --gpu-memory-utilization 0.90 \
-  --port 8000 > /content/vllm.log 2>&1 &
-
-# รอจน server พร้อม
-for i in $(seq 1 120); do
-  curl -s localhost:8000/health > /dev/null && echo "vLLM พร้อม" && exit 0
-  sleep 5
-done
-echo "vLLM ไม่ขึ้น ดู /content/vllm.log"; tail -n 50 /content/vllm.log; exit 1
-```
+vLLM server เบื้องหลัง เปิดจากค่าของโมเดลใน `config.yaml` (dtype, context, `trust_remote_code`, ตัวแปลงภาพ ฯลฯ):
 
 ```python
-!pip install -q vllm
-!bash scripts/start_vllm.sh <model-id-ใน-config> float16    # T4
+!pip install -q "vllm==0.34.0"
+from src import vllm_server as V
+INFO = V.ensure("gemma4-e4b")      # เปิด (หรือใช้ตัวที่เปิดอยู่) ตามค่าใน config.yaml
+V.smoke("gemma4-e4b", data)        # ภาพ dev 1 ภาพ: ตอบ JSON ได้ไหม
 ```
 
-**ทางเลือก B: transformers ตรงๆ** (ติดตั้งง่ายกว่า ถ้า vLLM มีปัญหาเวอร์ชันกับ Colab)
-ตั้ง `backend: hf` ใน `config.yaml` แล้ว `vlm_client` จะโหลดโมเดลใน kernel เดียวกัน
+หรือจากเชลล์: `bash scripts/start_vllm.sh gemma4-e4b` (ชื่อโมเดลใน config ไม่ใช่ model id)
 
 ทดสอบส่งภาพ 1 ภาพ (ใช้ได้ทั้งสองทาง):
 
@@ -311,12 +292,19 @@ paths:                       # path ใน repo (data/raw, data/processed, runs,
   results: results
   weights: weights
 
+experiment_models: [qwen3vl-2b, qwen3vl-4b, gemma4-e4b, internvl2.5-4b, ovis2-4b, phi3.5-vision]
+
 models:
-  qwen3vl-2b:   { backend: vllm, model_id: "<...>", base_url: "http://localhost:8000/v1", dtype: float16 }  # T4
-  qwen3vl-4b:   { backend: vllm, model_id: "<...>", base_url: "http://localhost:8000/v1", dtype: float16 }  # T4
-  qwen3vl-8b:   { backend: vllm, model_id: "<...>", base_url: "http://localhost:8000/v1", dtype: auto }     # L4 / A100 หรือรุ่น quantized
-  api-main:     { backend: api,  model_id: "<ใส่ model ID ที่มีเวอร์ชัน>", api_key_env: VLM_API_KEY }
-  siglip:       { checkpoint: "<ใส่ชื่อ checkpoint>" }
+  qwen3vl-2b:     { backend: vllm, model_id: "Qwen/Qwen3-VL-2B-Instruct" }
+  qwen3vl-4b:     { backend: vllm, model_id: "Qwen/Qwen3-VL-4B-Instruct" }
+  gemma4-e4b:     { backend: vllm, model_id: "google/gemma-4-E4B-it", vllm_dtype: bfloat16, mm_limits: {audio: 0},
+                    chat_template_kwargs: {enable_thinking: false} }               # L4 (bf16)
+  internvl2.5-4b: { backend: vllm, model_id: "OpenGVLab/InternVL2_5-4B", trust_remote_code: true, max_model_len: 32768,
+                    mm_processor_kwargs: {max_dynamic_patch: 6} }
+  ovis2-4b:       { backend: vllm, model_id: "AIDC-AI/Ovis2-4B", trust_remote_code: true, max_model_len: 32768 }
+  phi3.5-vision:  { backend: vllm, model_id: "microsoft/Phi-3.5-vision-instruct", trust_remote_code: true,
+                    mm_processor_kwargs: {num_crops: 4} }
+  siglip:         { checkpoint: "google/siglip-so400m-patch14-384" }
 
 pipeline:
   tau: 0.5          # เกณฑ์ประเภทใน stage 1 (ตั้งจาก dev)
@@ -552,32 +540,30 @@ for cfg in sorted(glob.glob(f"configs/E3/*_{MODEL}.yaml")):
 
 ### เฟส 7 — E4 ข้อมูลขนาดขนม (สัปดาห์ 11–12)
 
-**Notebook:** `07_E4_size.ipynb` · **Runtime:** L4 (S1, S4) · CPU (เงื่อนไขที่ใช้ cache และสรุปผล)
-**ได้:** ตาราง E4 (เงื่อนไขขนาด × 4 cell ของ E3), fit@5, MAE ของขนาดที่ VLM ประมาณ, `configs/final/<โมเดล>.yaml`
+**Notebook:** `07_E4_size.ipynb` · **Runtime:** CPU (S2 ใช้คำตอบ stage 1 จาก cache ของ E3 ไม่เรียก VLM เพิ่ม)
+**ได้:** ตาราง E4 (S0/S2 × 4 cell ของ E3 × 6 โมเดล), S2 − S0 + Holm, fit@5, `configs/final/<โมเดล>.yaml`
 
-ทุกเงื่อนไขรันกับทั้ง 4 cell ของ E3 (R, D, B, DB) · S0 = ผล E3 (ไม่รันใหม่)
+ใช้วิธีใส่ขนาดวิธีเดียว รันกับทั้ง 4 cell ของ E3 (R, D, B, DB) · S0 = ผล E3 (ไม่รันใหม่)
 
-| เงื่อนไข | วิธีใส่ขนาด | เรียก VLM ใหม่ |
+| เงื่อนไข | วิธีใช้ขนาด | เรียก VLM ใหม่ |
 |---|---|---|
-| S1 | ขนาดขนมเป็นข้อความใน prompt stage 1 (`stage1_fs_size_v1`) | ใช่ |
-| S2 | กรองกลุ่มที่ใส่ขนมไม่ลง (กฎ footprint) ใน stage 2 | ไม่ (cache) |
-| S3 | S1 + S2 | ไม่ (cache ของ S1) |
-| S4 | VLM ประมาณขนาดเองใน call แยก (`size_est_v1`) แล้วกรอง | ใช่ (เฉพาะประมาณขนาด) |
-| S2n / S2h | S2 กับขนาด ±20% / กฎ 3 ด้านแบบเล่มต้นแบบ (สำรวจ) | ไม่ (cache) |
+| S0 | ไม่ใช้ขนาด (= E3) | ไม่ |
+| S2 | ผู้ใช้กรอกขนาดขนม → กลุ่มที่ใส่ขนมไม่ลง (กฎ footprint) ถูกดันไปท้ายใน stage 2 | ไม่ (cache) |
+
+ค่าตั้งสุดท้าย (เฟส 8) กำหนดล่วงหน้า: cell ที่ E3 เลือก + S2
 
 | ไฟล์ | หน้าที่ |
 |---|---|
-| `src/size.py` | ขนาดขนม/กล่อง, กฎการพอดี (footprint, thesis), ข้อความขนาด, fit@k, filter recall, ความคลาดเคลื่อนขนาด |
-| `src/size_est.py` | VLM ประมาณขนาด (S4) |
-| `src/e4_tools.py` | เขียน `configs/E4`, freeze prompt, สถานะ, เปรียบเทียบเฉลี่ยข้าม cell + Holm, เลือกค่าตั้งสุดท้าย |
+| `src/size.py` | ขนาดขนม/กล่อง, กฎการพอดี (footprint; กฎ 3 ด้านใช้อธิบายข้อมูลเท่านั้น), fit@k, filter recall |
+| `src/e4_tools.py` | เขียน `configs/E4`, สถานะ, S2 − S0 เฉลี่ยข้าม cell + Holm ครอบทุกโมเดล, ค่าตั้งสุดท้าย |
 
-กฎการพอดีหลักไม่ใช้ความสูง เพราะค่าที่สามใน catalog ไม่ใช่ความสูงที่ใส่ขนมได้จริง (76% ของกลุ่ม < 4 ซม. ขณะที่ขนมสูงมัธยฐาน 5.5 ซม.)
+กฎการพอดีไม่ใช้ความสูง เพราะค่าที่สามใน catalog ไม่ใช่ความสูงที่ใส่ขนมได้จริง (76% ของกลุ่ม < 4 ซม. ขณะที่ขนมสูงมัธยฐาน 5.5 ซม.)
 การกรองไม่ลบกลุ่มทิ้ง: กลุ่มที่ใส่ไม่ลงถูกเรียงไว้ท้าย
 
 ```python
-for cfg in sorted(glob.glob(f"configs/E4/*_{MODEL}.yaml")):
+for cfg in sorted(glob.glob(f"configs/E4/S2_*_{MODEL}.yaml")):
     for fold in range(5):
-        !python run_experiment.py --config {cfg} --fold {fold} --resume
+        !python run_experiment.py --config {cfg} --fold {fold} --resume --cache-only
 ```
 
 ### เฟส 8 — ประเมิน blind โดยผู้เชี่ยวชาญ (สัปดาห์ 12)
