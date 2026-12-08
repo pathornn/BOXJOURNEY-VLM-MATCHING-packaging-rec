@@ -85,3 +85,9 @@ def test_final_configs_are_e3_cell_plus_s2():
     for m, cell in (("qwen3vl-2b", "B"), ("qwen3vl-4b", "D")):
         d = yaml.safe_load(Path(f"configs/final/{m}.yaml").read_text(encoding="utf-8"))
         assert d["name"] == f"E4_S2_{cell}_{m}" and d["size"] == {"filter": True} and d["stage1"]["prompt"] == "stage1_fs_v1"
+
+
+def test_vllm_models_point_to_local_server():
+    cfg = yaml.safe_load(open("config.yaml", encoding="utf-8"))
+    for m in MD.experiment_models():                        # ไม่มี base_url -> OpenAI client ส่งไป api.openai.com (401)
+        assert cfg["models"][m].get("base_url") == "http://localhost:8000/v1", m

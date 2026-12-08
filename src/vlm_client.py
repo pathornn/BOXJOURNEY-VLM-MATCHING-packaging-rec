@@ -172,7 +172,8 @@ def ask(
 
     client = OpenAI(
         api_key=api_key,
-        base_url=m_cfg.get("base_url"),
+        # vLLM: ไม่ใส่ base_url ใน config = server ในเครื่อง (ไม่งั้น OpenAI client ส่งไป api.openai.com -> 401)
+        base_url=m_cfg.get("base_url") or ("http://localhost:8000/v1" if m_cfg["backend"] == "vllm" else None),
         timeout=float(m_cfg.get("timeout_s", 180)),   # grid 24 ช่องบน T4 ใช้ ~28 วินาที/call (30 วินาทีเดิมสั้นเกินไป)
         max_retries=0,
     )

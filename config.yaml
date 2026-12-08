@@ -36,6 +36,7 @@ models:
   gemma4-e4b:
     backend: vllm
     model_id: "google/gemma-4-E4B-it"
+    base_url: "http://localhost:8000/v1"
     vllm_dtype: bfloat16        # Gemma ไม่เสถียรใน float16 -> ต้องใช้ GPU ที่รองรับ bf16 (L4 / A100) ไม่ใช่ T4
     min_gpu_gb: 20              # น้ำหนักรวม ~8B (effective 4B) ~16 GB
     mm_limits: {audio: 0}       # ไม่ใช้เสียง -> ไม่จองหน่วยความจำให้ audio encoder
@@ -44,6 +45,7 @@ models:
   internvl2.5-4b:
     backend: vllm
     model_id: "OpenGVLab/InternVL2_5-4B"
+    base_url: "http://localhost:8000/v1"
     trust_remote_code: true
     max_model_len: 32768        # ภาพละ (tile + 1) x 256 token · few-shot k = 5 = 7 ภาพ
     mm_processor_kwargs: {max_dynamic_patch: 6}     # ค่าเริ่มต้น 12 tile/ภาพ -> 7 ภาพเกิน context
@@ -51,12 +53,14 @@ models:
   ovis2-4b:
     backend: vllm
     model_id: "AIDC-AI/Ovis2-4B"
+    base_url: "http://localhost:8000/v1"
     trust_remote_code: true
     max_model_len: 32768        # ภาพละสูงสุด ~2,560 token (แบ่ง 9 ส่วน + ภาพรวม)
 
   phi3.5-vision:
     backend: vllm
     model_id: "microsoft/Phi-3.5-vision-instruct"
+    base_url: "http://localhost:8000/v1"
     trust_remote_code: true
     mm_processor_kwargs: {num_crops: 4}             # ค่าที่ Microsoft แนะนำสำหรับหลายภาพต่อคำถาม (~750 token/ภาพ)
 
