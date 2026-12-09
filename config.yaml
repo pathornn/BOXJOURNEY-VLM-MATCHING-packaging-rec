@@ -57,6 +57,8 @@ models:
     base_url: "http://localhost:8000/v1"
     trust_remote_code: true
     max_model_len: 32768        # ภาพละสูงสุด ~2,560 token (แบ่ง 9 ส่วน + ภาพรวม)
+    image_square: 896           # vLLM ของ Ovis2 รับหลายภาพต่อ call ได้เมื่อทุกภาพแบ่งส่วนเท่ากัน (ไม่งั้น 400 "expected sequence
+                                #   of length ...") -> เติมขอบขาวเป็นจัตุรัส 896 x 896 ทุกภาพ (src/vlm_client.py) ไม่ตัดเนื้อภาพ
 
   phi3.5-vision:
     backend: vllm

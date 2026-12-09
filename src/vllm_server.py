@@ -14,6 +14,7 @@
                                    #   mm_processor_kwargs ไม่ได้ เพราะ vLLM ส่งต่อให้ตัวแปลงวิดีโอที่ไม่รับค่านี้)
     mm_limits: {}                  # จำนวนสื่อชนิดอื่นต่อ call เช่น {audio: 0} (Gemma 4: ไม่จองหน่วยความจำให้เสียง)
     chat_template_kwargs: {}       # ส่งไปกับทุกคำขอ (src/vlm_client.py) เช่น {enable_thinking: false}
+    image_square: 0                # >0 = เติมขอบขาวทุกภาพเป็นจัตุรัสขนาดนี้ก่อนส่ง (src/vlm_client.py) เช่น 896 (Ovis2)
     vllm_args: []                  # flag เพิ่มเติม เช่น ["--chat-template", "..."]
     min_gpu_gb: 16                 # (ไม่บังคับ) เตือนถ้า GPU เล็กกว่านี้ (และหยุดถ้าใช้ bfloat16 บน T4)
 

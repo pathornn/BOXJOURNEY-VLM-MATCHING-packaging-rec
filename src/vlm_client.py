@@ -81,6 +81,18 @@ def _encode_image(img_input) -> tuple[str, str]:
     return f"data:{mime};base64,{b64}", digest
 
 
+def _letterbox(img_input, side: int):
+    """เติมขอบขาวให้เป็นสี่เหลี่ยมจัตุรัสแล้วย่อ/ขยายเป็น side x side (ไม่ตัด ไม่บิดสัดส่วน)
+    ใช้กับโมเดลที่ vLLM รับหลายภาพต่อ call ได้ก็ต่อเมื่อทุกภาพแบ่งส่วนเท่ากัน (Ovis2: จำนวนส่วนขึ้นกับสัดส่วนภาพ)"""
+    from PIL import Image
+
+    im = (Image.open(img_input) if isinstance(img_input, (str, Path)) else img_input).convert("RGB")
+    n = max(im.size)
+    canvas = Image.new("RGB", (n, n), (255, 255, 255))
+    canvas.paste(im, ((n - im.width) // 2, (n - im.height) // 2))
+    return canvas.resize((side, side), Image.BICUBIC)
+
+
 def _extract_json(text: str) -> dict:
     cleaned = text.strip()
     if cleaned.startswith("```"):
@@ -129,8 +141,9 @@ def ask(
     encoded_images = []
     image_hashes = []
     image_labels = []
+    square = int(m_cfg.get("image_square") or 0)    # config.yaml -> image_square (เฉพาะบางโมเดล เช่น Ovis2)
     for img in images:
-        data_url, digest = _encode_image(img)
+        data_url, digest = _encode_image(_letterbox(img, square) if square else img)
         encoded_images.append(data_url)
         image_hashes.append(digest)
         image_labels.append(str(img) if isinstance(img, (str, Path)) else f"pil:{digest}")

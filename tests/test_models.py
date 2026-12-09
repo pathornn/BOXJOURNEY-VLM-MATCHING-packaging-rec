@@ -92,3 +92,14 @@ def test_vllm_models_point_to_local_server():
     cfg = yaml.safe_load(open("config.yaml", encoding="utf-8"))
     for m in MD.experiment_models():                        # ไม่มี base_url -> OpenAI client ส่งไป api.openai.com (401)
         assert cfg["models"][m].get("base_url") == "http://localhost:8000/v1", m
+
+
+def test_letterbox_makes_uniform_square():
+    from PIL import Image
+    from src.vlm_client import _letterbox
+
+    a, b = _letterbox(Image.new("RGB", (300, 120), (0, 0, 0)), 896), _letterbox(Image.new("RGB", (90, 400), (0, 0, 0)), 896)
+    assert a.size == b.size == (896, 896)
+    assert a.getpixel((448, 5)) == (255, 255, 255) and a.getpixel((448, 448)) == (0, 0, 0)   # ขอบขาว เนื้อภาพอยู่กลาง
+    cfg = yaml.safe_load(open("config.yaml", encoding="utf-8"))
+    assert cfg["models"]["ovis2-4b"]["image_square"] == 896 and not cfg["models"]["qwen3vl-4b"].get("image_square")
