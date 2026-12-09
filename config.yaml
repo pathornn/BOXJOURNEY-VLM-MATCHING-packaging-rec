@@ -48,7 +48,8 @@ models:
     base_url: "http://localhost:8000/v1"
     trust_remote_code: true
     max_model_len: 32768        # ภาพละ (tile + 1) x 256 token · few-shot k = 5 = 7 ภาพ
-    mm_processor_kwargs: {max_dynamic_patch: 6}     # ค่าเริ่มต้น 12 tile/ภาพ -> 7 ภาพเกิน context
+    hf_overrides: {max_dynamic_patch: 6}            # ค่าเริ่มต้น 12 tile/ภาพ -> 7 ภาพเกิน context (ใส่ใน mm_processor_kwargs ไม่ได้: ตัวแปลงวิดีโอไม่รับ)
+    mm_limits: {video: 0}                           # ไม่ใช้วิดีโอ
 
   ovis2-4b:
     backend: vllm

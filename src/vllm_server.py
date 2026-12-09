@@ -9,7 +9,9 @@
     limit_images: 8                # ภาพต่อ call (few-shot k = 5 ใช้ 7)
     gpu_memory_utilization: 0.90
     trust_remote_code: false       # บางโมเดล (เช่น InternVL, Ovis, Phi-3.5-vision) ต้องเป็น true
-    mm_processor_kwargs: {}        # ค่าของตัวแปลงภาพ เช่น {max_dynamic_patch: 6} (InternVL), {num_crops: 4} (Phi-3.5-vision)
+    mm_processor_kwargs: {}        # ค่าของตัวแปลงภาพ เช่น {num_crops: 4} (Phi-3.5-vision)
+    hf_overrides: {}               # ทับค่าใน config.json ของโมเดล เช่น {max_dynamic_patch: 6} (InternVL — ส่งทาง
+                                   #   mm_processor_kwargs ไม่ได้ เพราะ vLLM ส่งต่อให้ตัวแปลงวิดีโอที่ไม่รับค่านี้)
     mm_limits: {}                  # จำนวนสื่อชนิดอื่นต่อ call เช่น {audio: 0} (Gemma 4: ไม่จองหน่วยความจำให้เสียง)
     chat_template_kwargs: {}       # ส่งไปกับทุกคำขอ (src/vlm_client.py) เช่น {enable_thinking: false}
     vllm_args: []                  # flag เพิ่มเติม เช่น ["--chat-template", "..."]
@@ -104,6 +106,8 @@ def build_cmd(m: dict, gpu: str, port: int = PORT, low_ram: bool = True) -> list
         cmd.append("--trust-remote-code")
     if m.get("mm_processor_kwargs"):
         cmd += ["--mm-processor-kwargs", json.dumps(m["mm_processor_kwargs"])]
+    if m.get("hf_overrides"):
+        cmd += ["--hf-overrides", json.dumps(m["hf_overrides"])]
     if low_ram:
         cmd += ["--mm-processor-cache-gb", "0"]         # กัน RAM ฝั่ง CPU เต็ม (Colab มี RAM น้อย)
     cmd += [str(x) for x in (m.get("vllm_args") or [])]

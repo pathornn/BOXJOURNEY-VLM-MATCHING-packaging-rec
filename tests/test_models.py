@@ -37,7 +37,8 @@ def test_build_cmd_per_model_settings():
     g = cmd("gemma4-e4b")
     assert arg(g, "--dtype") == "bfloat16" and json.loads(arg(g, "--limit-mm-per-prompt")) == {"image": 8, "audio": 0}
     iv = cmd("internvl2.5-4b")
-    assert "--trust-remote-code" in iv and json.loads(arg(iv, "--mm-processor-kwargs")) == {"max_dynamic_patch": 6}
+    assert "--trust-remote-code" in iv and json.loads(arg(iv, "--hf-overrides")) == {"max_dynamic_patch": 6}
+    assert "--mm-processor-kwargs" not in iv and json.loads(arg(iv, "--limit-mm-per-prompt")) == {"image": 8, "video": 0}
     assert arg(iv, "--max-model-len") == "32768"
     assert "--trust-remote-code" in cmd("ovis2-4b")
     ph = cmd("phi3.5-vision")

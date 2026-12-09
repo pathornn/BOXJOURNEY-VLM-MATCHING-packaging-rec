@@ -300,7 +300,7 @@ models:
   gemma4-e4b:     { backend: vllm, model_id: "google/gemma-4-E4B-it", vllm_dtype: bfloat16, mm_limits: {audio: 0},
                     chat_template_kwargs: {enable_thinking: false} }               # L4 (bf16)
   internvl2.5-4b: { backend: vllm, model_id: "OpenGVLab/InternVL2_5-4B", trust_remote_code: true, max_model_len: 32768,
-                    mm_processor_kwargs: {max_dynamic_patch: 6} }
+                    hf_overrides: {max_dynamic_patch: 6}, mm_limits: {video: 0} }
   ovis2-4b:       { backend: vllm, model_id: "AIDC-AI/Ovis2-4B", trust_remote_code: true, max_model_len: 32768 }
   phi3.5-vision:  { backend: vllm, model_id: "microsoft/Phi-3.5-vision-instruct", trust_remote_code: true,
                     mm_processor_kwargs: {num_crops: 4} }
