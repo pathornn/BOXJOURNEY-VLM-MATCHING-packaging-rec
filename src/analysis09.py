@@ -316,3 +316,160 @@ class Saver:
 
     def index_md(self) -> str:
         return "\n".join(f"{i:02d}. `{p}` — {c}" for i, (p, c) in enumerate(self.items, 1))
+
+
+# ---------------------------------------------------------------- ภาพจริง + prompt (ส่วน I)
+MISSING: set[str] = set()          # ไฟล์ภาพที่หาไม่เจอระหว่างวาด (รายงานท้าย notebook)
+TYPE_SHORT = {"CakeBox": "Cake", "FlatPastryBox": "Flat", "SnackBox": "Snack", "CookieBagBox": "Bag"}
+
+
+def load_img(path, max_px: int = 640):
+    """เปิดภาพเป็น RGB (ย่อด้านยาวไม่เกิน max_px) · ไม่มีไฟล์ → None และจดไว้ใน MISSING"""
+    from PIL import Image
+    if path is None or str(path) in ("", "nan", "None"):
+        return None                              # ไม่มีภาพในข้อมูล (เช่น กลุ่มกล่องที่ไม่มีรูป) — ไม่นับว่าไฟล์หาย
+    p = Path(str(path))
+    if not p.exists():
+        MISSING.add(str(path))
+        return None
+    im = Image.open(p)
+    if im.mode in ("RGBA", "LA", "P"):
+        im = im.convert("RGBA")
+        bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+        im = Image.alpha_composite(bg, im)
+    im = im.convert("RGB")
+    im.thumbnail((max_px, max_px))
+    return im
+
+
+def show_img(ax, path, title: str | None = None, xlabel: str | None = None, border: str | None = None,
+             max_px: int = 640, fontsize: float = 8, lw: float = 4):
+    """วางภาพลงแกน (ไม่มีกรอบแกน) · border = สีกรอบ (เช่น เขียว = ตรงกับผู้เชี่ยวชาญ)"""
+    im = load_img(path, max_px)
+    if im is None:
+        none = path is None or str(path) in ("", "nan", "None")
+        ax.text(0.5, 0.5, "(no image)" if none else "missing\n" + Path(str(path)).name, ha="center", va="center",
+                fontsize=7, color="#999", transform=ax.transAxes)
+    else:
+        ax.imshow(im)
+    ax.set_xticks([]); ax.set_yticks([])
+    for s in ax.spines.values():
+        s.set_visible(border is not None)
+        if border is not None:
+            s.set_edgecolor(border); s.set_linewidth(lw)
+    ax.grid(False)
+    if title:
+        ax.set_title(title, fontsize=fontsize)
+    if xlabel:
+        ax.set_xlabel(xlabel, fontsize=fontsize - 0.5)
+    return im
+
+
+def read_jsonl(path) -> list[dict]:
+    p = Path(path)
+    if not p.exists():
+        MISSING.add(str(p))
+        return []
+    out = []
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line:
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+    return out
+
+
+def read_preds(method: str, runs: str | Path = "runs") -> dict[str, dict]:
+    """ผลรายภาพเต็มของไปป์ไลน์ (runs/preds/<method>/fold*_r0.jsonl): stage1 / stage2 / ตัวอย่าง few-shot / อันดับ L2"""
+    d = Path(runs) / "preds" / method
+    out = {}
+    for f in sorted(d.glob("fold*_r0.jsonl")):
+        for r in read_jsonl(f):
+            out[r["image_id"]] = r
+    if not out:
+        MISSING.add(str(d))
+    return out
+
+
+def prompt_segments(name: str, box_types: list[str], example_block: str | None = None,
+                    base: str | None = None) -> list[tuple[str, str]]:
+    """แยก prompt เป็นบรรทัดพร้อมชนิด: tmpl = ข้อความคงที่, type = คำอธิบายประเภทกล่อง (เติมจาก box_types.json),
+    example = ป้ายของภาพตัวอย่าง few-shot, new = บรรทัดที่ไม่มีใน prompt `base` (ไว้เน้นส่วนที่ few-shot เพิ่ม)"""
+    from .prompts import load_prompt, type_block
+    base_lines = set(load_prompt(base).splitlines()) if base else None
+    out = []
+    for line in load_prompt(name).splitlines():
+        if line.strip() == "{type_block}":
+            out += [(t, "type") for t in type_block(box_types).splitlines()]
+        elif line.strip() == "{example_block}":
+            out += [(t, "example") for t in (example_block or "- Image 3: <expert labels>").splitlines()]
+        else:
+            kind = "new" if base_lines is not None and line not in base_lines and line.strip() else "tmpl"
+            out.append((line, kind))
+    return out
+
+
+SEG_COLORS = {"tmpl": "#222222", "type": "#1F5F9E", "example": "#B5531C", "new": "#1F7A3A", "json": "#5B3E96"}
+
+
+def text_card(ax, segments: list[tuple[str, str]], width: int = 96, fontsize: float = 8.2, title: str | None = None,
+              line_h: float | None = None, box: bool = True):
+    """วาดข้อความ (prompt / คำตอบ) เป็นการ์ด monospace · สีตามชนิดของบรรทัด (SEG_COLORS) · คืนจำนวนบรรทัดที่วาด"""
+    rows = []
+    for text, kind in segments:
+        rows += [(w, kind) for w in _wrap(text, width)]
+    ax.set_xlim(0, 1); ax.set_ylim(0, 1); ax.axis("off")
+    if box:
+        from matplotlib.patches import FancyBboxPatch
+        ax.add_patch(FancyBboxPatch((0, 0), 1, 1, boxstyle="round,pad=0.01,rounding_size=0.015", transform=ax.transAxes,
+                                    facecolor="#FAFAF7", edgecolor="#CCCCCC", lw=1, clip_on=False))
+    h = line_h or 0.96 / max(len(rows), 1)
+    for i, (w, kind) in enumerate(rows):
+        ax.text(0.015, 0.975 - i * h, w, family="monospace", fontsize=fontsize, va="top", ha="left",
+                color=SEG_COLORS.get(kind, "#222"), fontweight="bold" if kind in ("type", "example", "new") else "normal",
+                transform=ax.transAxes)
+    if title:
+        ax.set_title(title, fontsize=10, loc="left")
+    return len(rows)
+
+
+def _wrap(text: str, width: int) -> list[str]:
+    import textwrap
+    return textwrap.wrap(text, width=width, replace_whitespace=False, drop_whitespace=True,
+                         subsequent_indent="  " if text.startswith("- ") else "") or [""]
+
+
+def n_wrapped(segments: list[tuple[str, str]], width: int = 96) -> int:
+    return sum(len(_wrap(t, width)) for t, _ in segments)
+
+
+def json_segments(raw: str, max_len: int = 400) -> list[tuple[str, str]]:
+    """คำตอบดิบของ VLM เป็นบรรทัด (จัดรูป JSON ถ้า parse ได้)"""
+    try:
+        txt = json.dumps(json.loads(raw), ensure_ascii=False, indent=2)
+    except Exception:
+        txt = str(raw)[:max_len] + (" …" if len(str(raw)) > max_len else "")
+    return [(l, "json") for l in txt.splitlines()]
+
+
+def expert_l1(gt1: pd.DataFrame, img: str) -> dict[str, float]:
+    """สัดส่วนผู้เชี่ยวชาญที่เลือกแต่ละประเภท (r)"""
+    g = gt1[gt1.image_id == img]
+    return {t: float(g[g.box_type == t].r.iloc[0]) if (g.box_type == t).any() else 0.0 for t in BOX_TYPES}
+
+
+def l1_text(r: dict[str, float], thr: float = 0.5) -> str:
+    pos = [TYPE_SHORT[t] for t in BOX_TYPES if r.get(t, 0) >= thr]
+    return "+".join(pos) if pos else "—"
+
+
+def footprint(ax, dims_box, dims_dessert, color="#1F6F75", scale: float | None = None):
+    """วาด footprint (ด้านสั้น × ด้านยาว) ของกล่องกับขนมตามสเกลจริง ซ้อนกันที่มุมซ้ายล่าง"""
+    from matplotlib.patches import Rectangle
+    b = sorted(dims_box[:2]); d = sorted(dims_dessert[:2])
+    s = scale or max(b[1], d[1]) * 1.08
+    ax.add_patch(Rectangle((0, 0), b[0] / s, b[1] / s, fill=False, ec=color, lw=2))
+    ax.add_patch(Rectangle((0, 0), d[0] / s, d[1] / s, fc="#C9582A", alpha=0.35, ec="#C9582A", lw=1.2))
+    ax.set_xlim(-0.02, 1); ax.set_ylim(-0.02, 1); ax.set_aspect("equal"); ax.axis("off")

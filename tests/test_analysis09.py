@@ -45,3 +45,21 @@ def test_spread_keeps_order_and_gap():
     y = A.spread([0.50, 0.505, 0.507, 0.40], 0.01)
     assert y[3] == 0.40 and y[0] == 0.50
     assert y[1] - y[0] >= 0.01 - 1e-12 and y[2] - y[1] >= 0.01 - 1e-12
+
+
+def test_prompt_segments_marks_filled_and_new_lines():
+    seg = A.prompt_segments("stage1_fs_v1", A.BOX_TYPES, "- Image 3: CakeBox\n- Image 4: SnackBox", base="stage1_v1")
+    kinds = [k for _, k in seg]
+    assert kinds.count("type") == 4                      # คำอธิบาย 4 ประเภทจาก box_types.json
+    assert [t for t, k in seg if k == "example"] == ["- Image 3: CakeBox", "- Image 4: SnackBox"]
+    assert "new" in kinds                                # ประโยคที่ few-shot เพิ่มจาก zero-shot
+    assert not any("{" in t and "_block}" in t for t, _ in seg)
+    z = A.prompt_segments("stage1_v1", A.BOX_TYPES)
+    assert "example" not in [k for _, k in z] and "new" not in [k for _, k in z]
+
+
+def test_load_img_missing_vs_no_image():
+    A.MISSING.clear()
+    assert A.load_img(float("nan")) is None and not A.MISSING          # ไม่มีภาพในข้อมูล ≠ ไฟล์หาย
+    assert A.load_img("data/does/not/exist.jpg") is None and "data/does/not/exist.jpg" in A.MISSING
+    assert A.n_wrapped([("x " * 60, "tmpl")], 40) == 3
