@@ -41,7 +41,7 @@
 | E3 Segmentation | RQ3 | ขนม ดิบ/seg × กล่อง ดิบ/seg |
 | E4 ขนาด | RQ4 | S0 ไม่ใช้ขนาด / S2 ผู้ใช้กรอกขนาด → ดันกล่องที่ใส่ไม่ลงไปท้าย |
 
-**VLM ที่ทดลอง** (`config.yaml → experiment_models`, open-weight ทั้งหมด ผ่าน vLLM): Qwen3-VL-2B, Qwen3-VL-4B, Gemma 4 E4B, InternVL2.5-4B, Ovis2-4B, Phi-3.5-Vision
+**VLM ที่ทดลอง** (`config.yaml → experiment_models`, open-weight ทั้งหมด ผ่าน vLLM): Qwen3-VL-4B, Gemma 4 E4B, InternVL2.5-4B, Ovis2-4B · Qwen3-VL-2B และ Phi-3.5-Vision ตัดออกเมื่อ ธ.ค. 2569 (ผลเดิมอยู่บน Drive, ค่าตั้งอยู่ที่ `configs/excluded/`)
 
 ---
 
@@ -292,7 +292,7 @@ paths:                       # path ใน repo (data/raw, data/processed, runs,
   results: results
   weights: weights
 
-experiment_models: [qwen3vl-2b, qwen3vl-4b, gemma4-e4b, internvl2.5-4b, ovis2-4b, phi3.5-vision]
+experiment_models: [qwen3vl-4b, gemma4-e4b, internvl2.5-4b, ovis2-4b]   # qwen3vl-2b, phi3.5-vision ตัดออก ธ.ค. 2569
 
 models:
   qwen3vl-2b:     { backend: vllm, model_id: "Qwen/Qwen3-VL-2B-Instruct" }
@@ -541,7 +541,7 @@ for cfg in sorted(glob.glob(f"configs/E3/*_{MODEL}.yaml")):
 ### เฟส 7 — E4 ข้อมูลขนาดขนม (สัปดาห์ 11–12)
 
 **Notebook:** `07_E4_size.ipynb` · **Runtime:** CPU (S2 ใช้คำตอบ stage 1 จาก cache ของ E3 ไม่เรียก VLM เพิ่ม)
-**ได้:** ตาราง E4 (S0/S2 × 4 cell ของ E3 × 6 โมเดล), S2 − S0 + Holm, fit@5, `configs/final/<โมเดล>.yaml`
+**ได้:** ตาราง E4 (S0/S2 × 4 cell ของ E3 × 4 โมเดล), S2 − S0 + Holm, fit@5, `configs/final/<โมเดล>.yaml`
 
 ใช้วิธีใส่ขนาดวิธีเดียว รันกับทั้ง 4 cell ของ E3 (R, D, B, DB) · S0 = ผล E3 (ไม่รันใหม่)
 

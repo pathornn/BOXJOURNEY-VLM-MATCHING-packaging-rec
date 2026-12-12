@@ -9,12 +9,13 @@ from src import models as MD
 from src import vllm_server as V
 from src.pipeline import resolve_config
 
-NEW = ["gemma4-e4b", "internvl2.5-4b", "ovis2-4b", "phi3.5-vision"]
+NEW = ["gemma4-e4b", "internvl2.5-4b", "ovis2-4b"]
 
 
 def test_experiment_models_from_config():
     ms = MD.experiment_models()
-    assert ms == ["qwen3vl-2b", "qwen3vl-4b", *NEW]
+    assert ms == ["qwen3vl-4b", *NEW]
+    assert "qwen3vl-2b" not in ms and "phi3.5-vision" not in ms             # ตัดออก ธ.ค. 2569
     cfg = yaml.safe_load(open("config.yaml", encoding="utf-8"))
     assert "api-main" not in ms and "qwen3vl-8b" not in ms
     for m in ms:
@@ -62,6 +63,14 @@ def test_configs_exist_for_all_models_and_match_reference():
     assert not [p for p in Path("configs/E4").glob("*.yaml") if not p.name.startswith(("S0_", "S2_"))]
 
 
+def test_excluded_models_have_no_active_configs():
+    """qwen3vl-2b / phi3.5-vision ตัดออกแล้ว: ไม่มีไฟล์ค่าตั้งในโฟลเดอร์ที่ notebook ใช้ (เก็บไว้ที่ configs/excluded/)"""
+    for m in ("qwen3vl-2b", "phi3.5-vision"):
+        assert m not in MD.experiment_models()
+        for d in ("E1", "E2", "E3", "E4", "final"):
+            assert not [p for p in Path("configs", d).glob("*.yaml") if m in p.name], (d, m)
+
+
 def test_ensure_configs_clones_without_overwrite(tmp_path, monkeypatch):
     repo = Path.cwd()
     monkeypatch.chdir(tmp_path)
@@ -83,7 +92,7 @@ def test_ensure_configs_clones_without_overwrite(tmp_path, monkeypatch):
 
 
 def test_final_configs_are_e3_cell_plus_s2():
-    for m, cell in (("qwen3vl-2b", "B"), ("qwen3vl-4b", "D")):
+    for m, cell in (("qwen3vl-4b", "D"),):
         d = yaml.safe_load(Path(f"configs/final/{m}.yaml").read_text(encoding="utf-8"))
         assert d["name"] == f"E4_S2_{cell}_{m}" and d["size"] == {"filter": True} and d["stage1"]["prompt"] == "stage1_fs_v1"
 

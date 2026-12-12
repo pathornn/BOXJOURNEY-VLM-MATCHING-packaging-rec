@@ -473,3 +473,38 @@ def footprint(ax, dims_box, dims_dessert, color="#1F6F75", scale: float | None =
     ax.add_patch(Rectangle((0, 0), b[0] / s, b[1] / s, fill=False, ec=color, lw=2))
     ax.add_patch(Rectangle((0, 0), d[0] / s, d[1] / s, fc="#C9582A", alpha=0.35, ec="#C9582A", lw=1.2))
     ax.set_xlim(-0.02, 1); ax.set_ylim(-0.02, 1); ax.set_aspect("equal"); ax.axis("off")
+
+
+# ---------------------------------------------------------------- ตัดโมเดลออกจากผลสถิติที่ทำไว้แล้ว
+def refit_compare(df: pd.DataFrame, keep: list[str], known: list[str]) -> pd.DataFrame:
+    """ตัดแถวของโมเดลที่ไม่อยู่ใน keep (เช่น โมเดลที่ถูกตัดออกจาก experiment_models) แล้วคิด Holm ใหม่ตามกติกาเดิมของไฟล์
+
+    known = ชื่อโมเดลทั้งหมดใน config.yaml → models · แถวที่อ้างถึงโมเดลใน known แต่ไม่อยู่ใน keep ถูกตัด
+    กติกาเดียวกับ src/e*_tools: มีคอลัมน์ primary → Holm เฉพาะแถว primary (และ p_holm_explore สำหรับแถวที่เหลือ ถ้ามี)
+    ไม่มี → Holm ครอบทุกแถว · ค่า p รายคู่ไม่เปลี่ยน (แต่ละคู่ bootstrap ด้วย seed ของตัวเอง) จึงได้ผลเท่ากับรันใหม่ด้วย keep
+    """
+    from .stats import holm
+
+    if df is None or not len(df) or "p" not in df:
+        return df
+    drop = [m for m in known if m not in keep]
+    if "model" in df:
+        bad = df["model"].isin(drop)
+    else:
+        col = df["pair"].astype(str) if "pair" in df else pd.Series("", index=df.index)
+        bad = col.apply(lambda s: any(re.search(rf"(^|[_\s]){re.escape(m)}($|[_\s])", s) for m in drop))
+    if not bad.any():
+        return df
+    df = df[~bad].copy()
+    if "primary" in df:
+        prim = df["primary"].astype(bool)
+        df["p_holm"] = np.nan
+        df.loc[prim, "p_holm"] = holm(df.loc[prim, "p"].tolist()) if prim.any() else []
+        if "p_holm_explore" in df:
+            df["p_holm_explore"] = np.nan
+            if (~prim).any():
+                df.loc[~prim, "p_holm_explore"] = holm(df.loc[~prim, "p"].tolist())
+    else:
+        df["p_holm"] = holm(df["p"].tolist())
+    df["significant"] = df["p_holm"] < 0.05
+    return df.reset_index(drop=True)

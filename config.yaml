@@ -9,11 +9,12 @@ paths: # path ใน repo (data/processed, runs, ... เป็น symlink ไป
 
 # VLM ที่ใช้ทดลองทุกเฟส (E1–E4, เฟส 8) — notebook อ่านรายการนี้ · เพิ่มโมเดลใหม่: เพิ่ม entry ใน models แล้วเพิ่มชื่อที่นี่
 # ชื่อโมเดลห้ามมี "_" (ใช้แยกส่วนของชื่อการทดลอง เช่น E1_Z1_<โมเดล>)
-experiment_models: [qwen3vl-2b, qwen3vl-4b, gemma4-e4b, internvl2.5-4b, ovis2-4b, phi3.5-vision]
+# ธ.ค. 2569: ตัด qwen3vl-2b และ phi3.5-vision ออก (ผลที่รันแล้วอยู่บน Drive แต่ไม่ใช้วิเคราะห์/รายงาน · configs ย้ายไป configs/excluded/)
+experiment_models: [qwen3vl-4b, gemma4-e4b, internvl2.5-4b, ovis2-4b]
 
 models:
   # VLM open-weight (รันบน Google Colab ผ่าน vLLM)
-  qwen3vl-2b:
+  qwen3vl-2b:                    # ไม่อยู่ใน experiment_models (ตัดออก ธ.ค. 2569)
     backend: vllm
     model_id: "Qwen/Qwen3-VL-2B-Instruct"
     base_url: "http://localhost:8000/v1"
@@ -60,7 +61,7 @@ models:
     image_square: 896           # vLLM ของ Ovis2 รับหลายภาพต่อ call ได้เมื่อทุกภาพแบ่งส่วนเท่ากัน (ไม่งั้น 400 "expected sequence
                                 #   of length ...") -> เติมขอบขาวเป็นจัตุรัส 896 x 896 ทุกภาพ (src/vlm_client.py) ไม่ตัดเนื้อภาพ
 
-  phi3.5-vision:
+  phi3.5-vision:                 # ไม่อยู่ใน experiment_models (ตัดออก ธ.ค. 2569)
     backend: vllm
     model_id: "microsoft/Phi-3.5-vision-instruct"
     base_url: "http://localhost:8000/v1"

@@ -63,3 +63,17 @@ def test_load_img_missing_vs_no_image():
     assert A.load_img(float("nan")) is None and not A.MISSING          # ไม่มีภาพในข้อมูล ≠ ไฟล์หาย
     assert A.load_img("data/does/not/exist.jpg") is None and "data/does/not/exist.jpg" in A.MISSING
     assert A.n_wrapped([("x " * 60, "tmpl")], 40) == 3
+
+
+def test_refit_compare_drops_models_and_redoes_holm():
+    from src.stats import holm
+    known = ["m-a", "m-b", "m-c"]
+    by_model = pd.DataFrame({"model": ["m-a", "m-b", "m-c"], "p": [0.01, 0.02, 0.03],
+                             "primary": [True, True, True], "p_holm_explore": np.nan})
+    r = A.refit_compare(by_model, ["m-a", "m-c"], known)
+    assert r.model.tolist() == ["m-a", "m-c"]
+    assert np.allclose(r.p_holm, holm([0.01, 0.03])) and r.significant.all()
+    by_pair = pd.DataFrame({"pair": ["E1_Z2_m-a - E1_Z1_m-a", "E1_Z2_m-b - E1_Z1_m-b"], "p": [0.04, 0.001]})
+    r = A.refit_compare(by_pair, ["m-a"], known)
+    assert len(r) == 1 and r.p_holm.iloc[0] == 0.04 and bool(r.significant.iloc[0])
+    assert A.refit_compare(by_pair, known, known) is by_pair                     # ไม่มีอะไรตัด → คืนตัวเดิม
